@@ -224,6 +224,7 @@ body {
 }
 .stage-caption #whereAmI { color: #cfe6ff; font-weight: 600; }
 .stage-caption .hint { color: var(--dim2); }
+.stage-caption .hint-mobile { display: none; color: var(--gold); font-weight: 600; }
 .dot-sep { color: var(--dim2); }
 
 /* --------------------------------------------------------- character layer */
@@ -694,6 +695,8 @@ body {
   .log-panel .log-list { max-height: 220px; }
   .topbar { padding-top: 8px; padding-bottom: 8px; }
   .say-panel { order: -1; }
+  .stage-caption .hint { display: none; }
+  .stage-caption .hint-mobile { display: inline; }
   .char { width: 6.2%; }
   .bubble { max-width: 150px; font-size: 10.5px; }
 }
