@@ -578,12 +578,12 @@
   }
 
   /* ================================================================ transport */
-  function setConn(status, label) {
+  function setConn(status) {
     S.remoteStatus = status;
     const badge = $('connBadge');
     badge.classList.remove('on', 'mid', 'off');
     badge.classList.add(status === 'on' ? 'on' : status === 'connecting' ? 'mid' : 'off');
-    $('connText').textContent = label;
+    $('connText').textContent = connLabel();
   }
 
   function connLabel() {
@@ -676,16 +676,16 @@
 
     if (S.mode === 'local') {
       S.busRemote = null;
-      setConn('on', '탭 동기화');
+      setConn('on');
       return;
     }
     S.busRemote = SYNC.create(S.mode, {
       room: S.room,
       url: S.fbUrl,
       onMessage: onBusMessage,
-      onStatus: (st) => setConn(st, connLabel())
+      onStatus: (st) => setConn(st)
     });
-    setConn('connecting', connLabel());
+    setConn('connecting');
     S.busRemote.connect();
   }
 
@@ -933,7 +933,7 @@
       color: prof.color || '#58b7f0',
       role: prof.role || '비서실 AI · 총괄 보조',
       x: hall.x + hall.w / 2,
-      y: hall.y + hall.h - 60,
+      y: hall.y + 176,
       room: 'hall',
       status: prof.status || 'focus'
     });

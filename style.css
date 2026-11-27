@@ -175,7 +175,7 @@ body {
   gap: 14px;
   padding: 14px max(14px, env(safe-area-inset-left)) 22px max(14px, env(safe-area-inset-right));
   align-items: start;
-  max-width: 1660px;
+  max-width: min(1660px, calc((100vh - 290px) * 1.5556 + 356px));
   margin: 0 auto;
 }
 
