@@ -612,12 +612,14 @@
     var m = document.getElementById(id);
     m.classList.add('is-open');
     m.setAttribute('aria-hidden', 'false');
+    document.documentElement.style.overflow = 'hidden';
   }
   function closeModal(id) {
     var m = document.getElementById(id);
     m.classList.remove('is-open');
     m.setAttribute('aria-hidden', 'true');
     if (id === 'detailModal') { detailKind = null; editing = null; }
+    if (!document.querySelector('.modal.is-open')) document.documentElement.style.overflow = '';
   }
 
   /* ----------------------------------------------------------------- tabs */
