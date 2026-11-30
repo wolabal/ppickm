@@ -341,6 +341,7 @@
           esc(w.title) + '</span></div>');
       });
       if (!ws.length) lines.push('<div class="card-empty">지켜볼 핫딜·공지를 등록해 두세요.</div>');
+      else if (ws.length < 2) lines.push('<div class="card-more">클로버가 주기마다 확인해요</div>');
     }
     if (kind === 'memos') {
       var ms = live('memos').slice().sort(function (a, b) { return (b.date || '').localeCompare(a.date || ''); });
@@ -349,6 +350,7 @@
         lines.push('<div class="card-line"><span class="t">' + shortDate(m.date) + '</span><span class="x">' + esc(m.text) + '</span></div>');
       });
       if (!ms.length) lines.push('<div class="card-empty">오늘의 한 줄을 남겨 보세요.</div>');
+      else if (ms.length < 2) lines.push('<div class="card-more">짧아도 괜찮아요, 한 줄이면 충분해요</div>');
     }
     return { lines: lines.join(''), badge: badge };
   }
