@@ -55,7 +55,7 @@ h1,h2,p{margin:0}
   width:44px;height:44px;border-radius:15px;
   display:grid;place-items:center;
   background:linear-gradient(158deg,#93D0F5 0%,#63AFE6 46%,#4E9BD8 100%);
-  color:#fff;font-size:25px;font-weight:800;line-height:1;
+  color:#fff;font-size:29px;font-weight:800;line-height:1;
   padding-bottom:2px;
   box-shadow:0 8px 16px rgba(90,169,230,.32), inset 0 1.5px 0 rgba(255,255,255,.55);
   letter-spacing:-.01em;
@@ -183,8 +183,8 @@ h1,h2,p{margin:0}
 .card.is-amber{background:linear-gradient(168deg,#FDF6E3 0%,#FAEFD4 100%);border-color:var(--amber-bd)}
 
 .card-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 2px}
-.card-title{display:flex;align-items:center;gap:5px;font-size:14.5px;font-weight:800;letter-spacing:-.03em;color:#332C25}
-.card-title .emo{font-size:15px;line-height:1}
+.card-title{display:flex;align-items:center;gap:5px;font-size:15px;font-weight:800;letter-spacing:-.03em;color:#332C25}
+.card-title .emo{font-size:16.5px;line-height:1;transform:translateY(-.5px)}
 .card-badge{
   padding:4px 9px;border-radius:999px;white-space:nowrap;
   background:rgba(255,255,255,.92);
@@ -480,7 +480,7 @@ h1,h2,p{margin:0}
   .app{padding:24px 24px 0}
   .hero{aspect-ratio:2.25/1;border-radius:28px}
   .brand h1{font-size:25px}
-  .brand-icon{width:46px;height:46px;border-radius:16px;font-size:24px}
+  .brand-icon{width:46px;height:46px;border-radius:16px;font-size:31px}
   .say{padding:13px 17px 15px;border-radius:20px}
   .say-text{font-size:16px}
   .metrics{margin-top:16px;border-radius:22px}
@@ -488,7 +488,7 @@ h1,h2,p{margin:0}
   .metric b{font-size:22px}
   .cards{gap:14px;margin-top:16px}
   .card{padding:15px 14px 14px;border-radius:22px}
-  .card-title{font-size:15px}
+  .card-title{font-size:15.5px}
   .card-body{min-height:104px;gap:8px}
   .card-line{font-size:13px}
   .modal{align-items:center;padding:24px}

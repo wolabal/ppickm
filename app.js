@@ -309,10 +309,11 @@
       var up = upcomingSchedules();
       var t = todayISO();
       var todayUp = up.filter(function (s) { return s.date === t; });
-      badge = '예약 ' + up.length;
+      var sameDay = up.length && up.every(function (s) { return s.date === up[0].date; });
+      badge = sameDay ? dayLabel(up[0].date) + ' ' + up.length : '예약 ' + up.length;
       (todayUp.length ? todayUp : up).slice(0, 3).forEach(function (s) {
         lines.push('<div class="card-line"><span class="t">' + esc(s.time) + '</span><span class="x">' +
-          esc(s.title) + (s.date !== t ? ' · ' + dayLabel(s.date) : '') + '</span></div>');
+          esc(s.title) + '</span></div>');
       });
       if (!up.length) lines.push('<div class="card-empty">잡힌 일정이 없어요. 여유로운 하루!</div>');
       else if (up.length > 3) lines.push('<div class="card-more">외 ' + (up.length - 3) + '건 더</div>');
