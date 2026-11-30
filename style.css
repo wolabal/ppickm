@@ -279,6 +279,8 @@ h1,h2,p{margin:0}
 }
 .add-btn:hover{filter:brightness(1.15)}
 .add-form.single .add-btn{grid-column:auto;padding:11px 16px}
+.panel-pink .add-btn{background:linear-gradient(180deg,#CC5488,#B93C74);box-shadow:0 5px 14px rgba(193,65,125,.22)}
+.panel-green .add-btn{background:linear-gradient(180deg,#409666,#2F8055);box-shadow:0 5px 14px rgba(47,133,89,.22)}
 .modal-card .add-btn{background:linear-gradient(180deg,#4E9BD8,#3B84C4);box-shadow:0 5px 14px rgba(78,155,216,.26)}
 
 /* -------------------------------------------------------------------- list */
