@@ -492,7 +492,7 @@ h1,h2,p{margin:0}
   .cards{gap:14px;margin-top:16px}
   .card{padding:15px 14px 14px;border-radius:22px}
   .card-title{font-size:15.5px}
-  .card-body{min-height:104px;gap:8px}
+  .card-body{min-height:92px;gap:8px}
   .card-line{font-size:13px}
   .modal{align-items:center;padding:24px}
   .modal-card{border-radius:26px;max-height:84vh;padding-bottom:22px}
