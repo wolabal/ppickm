@@ -1,1103 +1,901 @@
 /* ==========================================================================
-   app.js — 피클 합동 비서실 · 합동 작전 본부
+   Clover Office — app.js
+   cream/pastel dashboard · 일정 / 프로젝트 / 자동 감시 / 회고 · 체크
+   localStorage 저장 + 공개 MQTT 릴레이(동기화 코드) 실시간 공유
    ========================================================================== */
 (function () {
   'use strict';
 
-  const MAP_W = 1400, MAP_H = 900;
-  const DEFAULT_ROOM = '0501';
-  const LS_KEY = 'pickle-hq-profile-v1';
+  /* ------------------------------------------------------------- constants */
+  var STORE_KEY = 'clover-office:v1';
+  var SETTINGS_KEY = 'clover-office:v1:settings';
+  var CLIENT = 'co' + Math.random().toString(36).slice(2, 9);
+  var KINDS = ['schedules', 'projects', 'watchers', 'memos', 'checks'];
+  var WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 
-  const ROOMS = [
-    { id: 'ops', name: '작전실', en: 'OPS · BRIEFING', x: 60, y: 60, w: 520, h: 300,
-      color: '#f0454b', icon: '🚨', status: 'ops', door: { side: 'bottom', pos: 0.55, size: 104 } },
-    { id: 'hall', name: '중앙 홀', en: 'MAIN HALL', x: 604, y: 60, w: 192, h: 300, labelBottom: true,
-      color: '#4fd1ff', icon: '🏛', status: 'focus', door: { side: 'bottom', pos: 0.5, size: 84 } },
-    { id: 'dev', name: '개발실', en: 'DEV · ARMORY', x: 820, y: 60, w: 520, h: 300,
-      color: '#3bb8e8', icon: '🛠', status: 'focus', door: { side: 'bottom', pos: 0.45, size: 104 } },
-    { id: 'meet', name: '회의실', en: 'MEETING ROOM', x: 60, y: 500, w: 380, h: 340,
-      color: '#8b7cf6', icon: '🗣', status: 'meeting', door: { side: 'top', pos: 0.58, size: 104 } },
-    { id: 'lib', name: '자료실', en: 'ARCHIVE · LIBRARY', x: 464, y: 500, w: 356, h: 340,
-      color: '#e8a33b', icon: '📚', status: 'research', door: { side: 'top', pos: 0.5, size: 96 } },
-    { id: 'lounge', name: '라운지', en: 'LOUNGE', x: 844, y: 500, w: 496, h: 340,
-      color: '#f76ba3', icon: '☕', status: 'rest', door: { side: 'top', pos: 0.42, size: 104 } }
-  ];
-
-  const STATUSES = [
-    { key: 'ops', label: '작전 준비', icon: '🚨' },
-    { key: 'focus', label: '집중 작업 중', icon: '🎯' },
-    { key: 'meeting', label: '회의 중', icon: '🗣' },
-    { key: 'research', label: '자료 조사', icon: '📚' },
-    { key: 'rest', label: '휴식 중', icon: '☕' },
-    { key: 'away', label: '자리 비움', icon: '👋' }
-  ];
-
-  const BOTS = [
-    { id: 'bot-red', name: '레드', glyph: 'ㄱ', color: '#f0454b', role: '작전 지휘 · 일정 관리', room: 'ops',
-      lines: ['오늘 작전 브리핑 3분 뒤 시작!', '일정표 정리 끝냈습니다.', '리더는 늘 선두에서!', '비상 호출 대기 중 🚨'] },
-    { id: 'bot-yellow', name: '옐로우', glyph: 'ㅅ', color: '#f5c531', role: '자료 조사 · 보고서', room: 'lib',
-      lines: ['자료 12건 찾았어요.', '보고서 초안 올렸습니다.', '이 문서, 한번 읽어보세요.', '서고 정리 중 📚'] },
-    { id: 'bot-pink', name: '핑크', glyph: 'ㄴ', color: '#f76ba3', role: '응대 · 커뮤니케이션', room: 'lounge',
-      lines: ['새 메시지 확인했어요!', '방문객 응대 마쳤습니다.', '분위기 좋은 하루네요~', '커피 한 잔 하실래요? ☕'] },
-    { id: 'bot-green', name: '그린', glyph: 'ㅁ', color: '#34b36b', role: '개발 지원 · 장비 관리', room: 'dev',
-      lines: ['서버 3번 재시작 완료.', '장비 점검 중입니다.', '빌드 성공! 🎉', '무기고 정비 완료 ⚙️'] }
-  ];
-
-  const COMMON_LINES = ['잠깐 자리 비웁니다 👋', '합동 작전 화이팅!', '본부 시스템 정상 ✅'];
-
-  /* ------------------------------------------------------------------ util */
-  const $ = (id) => document.getElementById(id);
-  const uid = () => 'u' + Math.random().toString(36).slice(2, 9);
-  const rnd = (a, b) => a + Math.random() * (b - a);
-  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-
-  function fmtTime(ts) {
-    const d = new Date(ts);
-    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  /* ---------------------------------------------------------------- dates */
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function isoOf(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function todayISO() { return isoOf(new Date()); }
+  function addDays(iso, n) {
+    var p = iso.split('-').map(Number);
+    var d = new Date(p[0], p[1] - 1, p[2]);
+    d.setDate(d.getDate() + n);
+    return isoOf(d);
+  }
+  function dayLabel(iso) {
+    var t = todayISO();
+    if (iso === t) return '오늘';
+    if (iso === addDays(t, 1)) return '내일';
+    if (iso === addDays(t, -1)) return '어제';
+    var p = iso.split('-').map(Number);
+    var w = new Date(p[0], p[1] - 1, p[2]).getDay();
+    return (p[1]) + '/' + p[2] + ' (' + WEEK[w] + ')';
+  }
+  function shortDate(iso) {
+    var p = iso.split('-').map(Number);
+    return p[1] + '/' + p[2];
   }
   function esc(s) {
-    return String(s == null ? '' : s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
-  }
-
-  let toastTimer = null;
-  function toast(msg) {
-    const t = $('toast');
-    t.textContent = msg;
-    t.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
-  }
-
-  /* ----------------------------------------------------------------- state */
-  const S = {
-    room: DEFAULT_ROOM,
-    me: null,
-    members: new Map(),   // id -> member
-    nodes: new Map(),     // id -> DOM node
-    logKeys: new Set(),
-    log: [],
-    mode: 'relay',
-    fbUrl: '',
-    botsEnabled: true,
-    busLocal: null,
-    busRemote: null,
-    remoteStatus: 'off',
-    lastSent: 0
-  };
-
-  /* ================================================================ map svg */
-  function line(x1, y1, x2, y2, cls, extra) {
-    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${cls || ''}" ${extra || ''}/>`;
-  }
-  function txt(x, y, str, size, fill, extra) {
-    return `<text x="${x}" y="${y}" font-size="${size}" fill="${fill}" ${extra || ''}>${esc(str)}</text>`;
-  }
-
-  function wallPaths(r) {
-    const { x, y, w, h } = r, d = r.door;
-    const out = [];
-    const seg = (x1, y1, x2, y2) => out.push(`M${x1},${y1} L${x2},${y2}`);
-    if (d.side === 'bottom' || d.side === 'top') {
-      const yy = d.side === 'bottom' ? y + h : y;
-      const cx = x + w * d.pos;
-      const a = cx - d.size / 2, b = cx + d.size / 2;
-      seg(x, yy, a, yy);
-      seg(b, yy, x + w, yy);
-      seg(x, y, x, y + h);
-      seg(x + w, y, x + w, y + h);
-      if (d.side === 'bottom') seg(x, y, x + w, y); else seg(x, y + h, x + w, y + h);
-    } else {
-      const xx = d.side === 'right' ? x + w : x;
-      const cy = y + h * d.pos;
-      const a = cy - d.size / 2, b = cy + d.size / 2;
-      seg(xx, y, xx, a);
-      seg(xx, b, xx, y + h);
-      seg(x, y, x + w, y);
-      seg(x, y + h, x + w, y + h);
-      if (d.side === 'right') seg(x, y, x, y + h); else seg(x + w, y, x + w, y + h);
-    }
-    return out.join(' ');
-  }
-
-  function doorMarkup(r) {
-    const { x, y, w, h } = r, d = r.door;
-    const c = r.color;
-    let marks = '';
-    if (d.side === 'bottom' || d.side === 'top') {
-      const yy = d.side === 'bottom' ? y + h : y;
-      const cx = x + w * d.pos;
-      const a = cx - d.size / 2, b = cx + d.size / 2;
-      // 문턱
-      marks += `<rect x="${a}" y="${yy - 4}" width="${d.size}" height="8" fill="${c}" opacity=".2"/>`;
-      // 문틀 눈금
-      marks += line(a, yy - 9, a, yy + 9, '', `stroke="${c}" stroke-width="2" opacity=".7"`);
-      marks += line(b, yy - 9, b, yy + 9, '', `stroke="${c}" stroke-width="2" opacity=".7"`);
-      // 여닫이 문
-      const dir = d.side === 'bottom' ? -1 : 1;
-      marks += `<path d="M${a},${yy} A${d.size * 0.45},${d.size * 0.45} 0 0 ${dir > 0 ? 1 : 0} ${a + d.size * 0.45},${yy + dir * d.size * 0.45}" fill="none" stroke="${c}" stroke-width="1.4" opacity=".35" stroke-dasharray="5 5"/>`;
-    } else {
-      const xx = d.side === 'right' ? x + w : x;
-      const cy = y + h * d.pos;
-      const a = cy - d.size / 2, b = cy + d.size / 2;
-      marks += `<rect x="${xx - 4}" y="${a}" width="8" height="${d.size}" fill="${c}" opacity=".2"/>`;
-      marks += line(xx - 9, a, xx + 9, a, '', `stroke="${c}" stroke-width="2" opacity=".7"`);
-      marks += line(xx - 9, b, xx + 9, b, '', `stroke="${c}" stroke-width="2" opacity=".7"`);
-    }
-    return marks;
-  }
-
-  /* ---------- 가구: 방마다 ---------- */
-  function furnOps(r) {
-    const { x, y } = r;
-    return `
-    <ellipse cx="${x + 260}" cy="${y + 190}" rx="190" ry="96" fill="${r.color}" opacity=".07"/>
-    <!-- 상황판 -->
-    <g>
-      <rect x="${x + 182}" y="${y + 16}" width="240" height="62" rx="7" fill="url(#screenG)" stroke="${r.color}" stroke-opacity=".55" stroke-width="1.6"/>
-      <rect class="scanline" x="${x + 186}" y="${y + 20}" width="232" height="10" fill="${r.color}" opacity=".18"/>
-      ${txt(x + 302, y + 36, 'MISSION CONTROL', 11, '#8fd8ff', 'text-anchor="middle" letter-spacing="2.4" font-weight="700"')}
-      <rect class="blink" x="${x + 198}" y="${y + 48}" width="46" height="8" rx="2" fill="${r.color}" opacity=".8"/>
-      <rect class="blink b2" x="${x + 252}" y="${y + 48}" width="76" height="8" rx="2" fill="#4fd1ff" opacity=".7"/>
-      <rect class="blink b3" x="${x + 336}" y="${y + 48}" width="60" height="8" rx="2" fill="#ffce5c" opacity=".65"/>
-      <rect class="blink b2" x="${x + 402}" y="${y + 48}" width="10" height="8" rx="2" fill="#34d399"/>
-      ${txt(x + 302, y + 70, '작전 브리핑 · 07:00 / 13:00 / 19:00', 8.5, '#5b7ba6', 'text-anchor="middle" letter-spacing=".6"')}
-    </g>
-    <!-- 홀로 테이블 -->
-    <ellipse cx="${x + 260}" cy="${y + 196}" rx="112" ry="50" fill="#0c1830" stroke="${r.color}" stroke-opacity=".5" stroke-width="2"/>
-    <ellipse cx="${x + 260}" cy="${y + 196}" rx="86" ry="36" fill="none" stroke="#4fd1ff" stroke-opacity=".45" stroke-width="1.4" stroke-dasharray="8 8" class="holo-ring"/>
-    <ellipse cx="${x + 260}" cy="${y + 196}" rx="52" ry="21" fill="none" stroke="#4fd1ff" stroke-opacity=".3" stroke-width="1.2" stroke-dasharray="4 6" class="holo-ring rev"/>
-    <ellipse cx="${x + 260}" cy="${y + 196}" rx="26" ry="11" fill="#4fd1ff" opacity=".18"/>
-    ${txt(x + 260, y + 200, '⚡', 16, '#bfe9ff', 'text-anchor="middle"')}
-    <!-- 콘솔 데스크 -->
-    ${[0, 1].map((i) => {
-      const dx = x + 96 + i * 258;
-      return `
-      <rect x="${dx}" y="${y + 264}" width="130" height="26" rx="5" fill="#182742" stroke="#2b4368"/>
-      <rect x="${dx + 14}" y="${y + 242}" width="40" height="26" rx="3" fill="#08121f" stroke="#3a6f9e"/>
-      <rect class="blink" x="${dx + 18}" y="${y + 248}" width="32" height="4" rx="2" fill="#4fd1ff" opacity=".7"/>
-      <rect class="blink b2" x="${dx + 18}" y="${y + 256}" width="20" height="3" rx="1.5" fill="${r.color}" opacity=".6"/>
-      <rect x="${dx + 66}" y="${y + 250}" width="46" height="20" rx="3" fill="#0a1626" stroke="#2b4368"/>
-      <circle class="blink b3" cx="${dx + 78}" cy="${y + 260}" r="2.5" fill="#34d399"/>
-      <circle class="blink" cx="${dx + 90}" cy="${y + 260}" r="2.5" fill="#ffce5c"/>`;
-    }).join('')}
-    <!-- 사물함 -->
-    ${[0, 1, 2].map((i) => `<rect x="${x + 14}" y="${y + 96 + i * 40}" width="26" height="32" rx="4" fill="#152238" stroke="#2b4368"/>`).join('')}
-    <!-- 경광등 -->
-    <circle cx="${x + 428}" cy="${y + 34}" r="9" fill="${r.color}" opacity=".28"/>
-    <circle class="blink" cx="${x + 428}" cy="${y + 34}" r="4.5" fill="${r.color}"/>`;
-  }
-
-  function furnDev(r) {
-    const { x, y } = r;
-    return `
-    <ellipse cx="${x + 260}" cy="${y + 210}" rx="210" ry="110" fill="${r.color}" opacity=".06"/>
-    <!-- 작업 벤치 -->
-    <rect x="${x + 44}" y="${y + 92}" width="238" height="34" rx="5" fill="#16233a" stroke="#2b4368"/>
-    <rect x="${x + 60}" y="${y + 66}" width="46" height="28" rx="3" fill="#08121f" stroke="#3a6f9e"/>
-    <rect x="${x + 116}" y="${y + 66}" width="46" height="28" rx="3" fill="#08121f" stroke="#3a6f9e"/>
-    <rect class="blink" x="${x + 66}" y="${y + 74}" width="34" height="4" rx="2" fill="#4fd1ff" opacity=".8"/>
-    <rect class="blink b2" x="${x + 122}" y="${y + 74}" width="28" height="4" rx="2" fill="#ffce5c" opacity=".7"/>
-    <rect class="blink b3" x="${x + 66}" y="${y + 82}" width="20" height="3" rx="1.5" fill="#34d399" opacity=".7"/>
-    <rect x="${x + 176}" y="${y + 104}" width="92" height="10" rx="4" fill="#1d2f4d"/>
-    <!-- 툴 보드 -->
-    <rect x="${x + 316}" y="${y + 62}" width="120" height="64" rx="5" fill="#101d31" stroke="#2b4368"/>
-    ${[0, 1, 2, 3].map((i) => line(x + 328 + i * 28, y + 74, x + 328 + i * 28, y + 112, '', 'stroke="#43597c" stroke-width="3" stroke-linecap="round"')).join('')}
-    <!-- 슈트 보관 캡슐 -->
-    ${[0, 1, 2].map((i) => {
-      const cx2 = x + 58 + i * 52;
-      return `
-      <rect x="${cx2}" y="${y + 152}" width="40" height="126" rx="20" fill="#0b1a2c" stroke="${r.color}" stroke-opacity=".55" stroke-width="1.6"/>
-      <rect x="${cx2 + 6}" y="${y + 166}" width="28" height="98" rx="14" fill="${r.color}" opacity=".12"/>
-      <rect class="blink${i === 1 ? ' b2' : i === 2 ? ' b3' : ''}" x="${cx2 + 15}" y="${y + 158}" width="10" height="4" rx="2" fill="${r.color}"/>
-      <circle cx="${cx2 + 20}" cy="${y + 196}" r="9" fill="${r.color}" opacity=".5"/>
-      <circle cx="${cx2 + 20}" cy="${y + 196}" r="4.5" fill="#040c16"/>`;
-    }).join('')}
-    <!-- 서버 랙 -->
-    <g>
-      <rect x="${x + 372}" y="${y + 156}" width="104" height="126" rx="5" fill="#101d31" stroke="#2b4368"/>
-      ${[0, 1, 2, 3, 4].map((i) => `
-        <rect x="${x + 382}" y="${y + 168 + i * 22}" width="84" height="14" rx="3" fill="#0a1626" stroke="#2b4368"/>
-        <circle class="blink${i % 2 ? ' b2' : ''}" cx="${x + 392}" cy="${y + 175 + i * 22}" r="2.4" fill="#34d399"/>
-        <rect class="blink${i % 3 ? '' : ' b3'}" x="${x + 402}" y="${y + 172 + i * 22}" width="52" height="6" rx="3" fill="#1f5f8a"/>`).join('')}
-    </g>
-    <!-- 공구함 -->
-    <rect x="${x + 196}" y="${y + 262}" width="86" height="26" rx="4" fill="#152238" stroke="#2b4368"/>
-    <rect x="${x + 206}" y="${y + 250}" width="30" height="14" rx="3" fill="#1d2f4d"/>`;
-  }
-
-  function furnHall(r) {
-    const { x, y } = r;
-    return `
-    <ellipse cx="${x + 96}" cy="${y + 210}" rx="90" ry="110" fill="${r.color}" opacity=".05"/>
-    ${txt(x + 96, y + 150, 'PICKLE', 26, r.color, 'opacity=".13" text-anchor="middle" letter-spacing="5" font-weight="800"')}
-    <!-- 엘리베이터 -->
-    <rect x="${x + 46}" y="${y + 14}" width="100" height="46" rx="5" fill="#0c1727" stroke="#2b4368"/>
-    ${line(x + 96, y + 14, x + 96, y + 60, '', 'stroke="#2b4368" stroke-width="1.6"')}
-    <circle class="blink" cx="${x + 96}" cy="${y + 8}" r="3" fill="#34d399"/>
-    <!-- 임무 게시판 -->
-    <rect x="${x + 22}" y="${y + 86}" width="72" height="60" rx="4" fill="#101c2e" stroke="${r.color}" stroke-opacity=".4"/>
-    <rect x="${x + 30}" y="${y + 94}" width="26" height="18" rx="2" fill="#ffce5c" opacity=".8" transform="rotate(-4 ${x + 43} ${y + 103})"/>
-    <rect x="${x + 62}" y="${y + 96}" width="24" height="16" rx="2" fill="#f76ba3" opacity=".7" transform="rotate(5 ${x + 74} ${y + 104})"/>
-    <rect x="${x + 32}" y="${y + 120}" width="30" height="16" rx="2" fill="#4fd1ff" opacity=".55"/>
-    <!-- 접수 데스크 -->
-    <rect x="${x + 26}" y="${y + 184}" width="140" height="40" rx="8" fill="#16233a" stroke="${r.color}" stroke-opacity=".4"/>
-    ${txt(x + 96, y + 209, '접수 · 안내', 10, '#9fc4ea', 'text-anchor="middle" letter-spacing="1.5" font-weight="700"')}
-    <!-- 플랜트 -->
-    <circle cx="${x + 156}" cy="${y + 266}" r="12" fill="#1f6b46" opacity=".8"/>
-    <circle cx="${x + 148}" cy="${y + 258}" r="8" fill="#2b8a5c" opacity=".8"/>
-    <circle cx="${x + 164}" cy="${y + 260}" r="7" fill="#2b8a5c" opacity=".7"/>
-    <rect x="${x + 149}" y="${y + 274}" width="15" height="14" rx="3" fill="#3a4a63"/>`;
-  }
-
-  function furnMeet(r) {
-    const { x, y } = r;
-    return `
-    <ellipse cx="${x + 190}" cy="${y + 186}" rx="152" ry="122" fill="${r.color}" opacity=".06"/>
-    <!-- 화이트보드 -->
-    <rect x="${x + 186}" y="${y + 14}" width="172" height="54" rx="5" fill="#0d1a2b" stroke="#2b4368"/>
-    ${txt(x + 196, y + 32, 'AGENDA', 8.5, '#6f8fb8', 'letter-spacing="1.8" font-weight="700"')}
-    ${line(x + 196, y + 46, x + 228, y + 46, '', 'stroke="#7f9dc4" stroke-width="1.3" opacity=".6"')}
-    ${line(x + 196, y + 56, x + 258, y + 56, '', 'stroke="#7f9dc4" stroke-width="1.3" opacity=".4"')}
-    ${line(x + 268, y + 44, x + 296, y + 30, '', 'stroke="#7ee7ff" stroke-width="1.6" opacity=".7"')}
-    ${line(x + 296, y + 30, x + 318, y + 52, '', 'stroke="#7ee7ff" stroke-width="1.6" opacity=".5"')}
-    ${line(x + 318, y + 52, x + 346, y + 36, '', 'stroke="#7ee7ff" stroke-width="1.6" opacity=".7"')}
-    <!-- 시계 -->
-    <circle cx="${x + 34}" cy="${y + 98}" r="13" fill="#0d1a2b" stroke="#33507a"/>
-    ${line(x + 34, y + 98, x + 34, y + 90, '', 'stroke="#8fb4dd" stroke-width="1.6"')}
-    ${line(x + 34, y + 98, x + 40, y + 101, '', 'stroke="#8fb4dd" stroke-width="1.6"')}
-    <!-- 회의 테이블 -->
-    <rect x="${x + 62}" y="${y + 118}" width="228" height="104" rx="20" fill="#182742" stroke="${r.color}" stroke-opacity=".45" stroke-width="1.8"/>
-    <rect x="${x + 78}" y="${y + 132}" width="196" height="76" rx="14" fill="${r.color}" opacity=".07"/>
-    ${[0, 1, 2, 3].map((i) => `<ellipse cx="${x + 92 + i * 56}" cy="${y + 102}" rx="15" ry="9.5" fill="#22334f" stroke="#33507a"/>`).join('')}
-    ${[0, 1, 2, 3].map((i) => `<ellipse cx="${x + 92 + i * 56}" cy="${y + 238}" rx="15" ry="9.5" fill="#22334f" stroke="#33507a"/>`).join('')}
-    <!-- 서류 · 프로젝터 -->
-    <rect x="${x + 132}" y="${y + 152}" width="34" height="22" rx="3" fill="#cfe0f5" opacity=".85" transform="rotate(-6 ${x + 149} ${y + 163})"/>
-    <rect x="${x + 178}" y="${y + 156}" width="30" height="20" rx="3" fill="#eaf2ff" opacity=".7" transform="rotate(4 ${x + 193} ${y + 166})"/>
-    <rect x="${x + 232}" y="${y + 158}" width="26" height="16" rx="4" fill="#1d2f4d" stroke="#33507a"/>
-    <circle class="blink b2" cx="${x + 258}" cy="${y + 166}" r="2.2" fill="#7ee7ff"/>
-    <ellipse cx="${x + 245}" cy="${y + 196}" rx="46" ry="14" fill="${r.color}" opacity=".10"/>
-    <!-- 화분 -->
-    <circle cx="${x + 372}" cy="${y + 300}" r="11" fill="#1f6b46" opacity=".75"/>
-    <circle cx="${x + 364}" cy="${y + 292}" r="7" fill="#2b8a5c" opacity=".75"/>
-    <rect x="${x + 365}" y="${y + 306}" width="14" height="13" rx="3" fill="#3a4a63"/>`;
-  }
-
-  function furnLib(r) {
-    const { x, y } = r;
-    const books = (bx, by, count, vertical) => {
-      let out = '';
-      const cols = ['#c2544f', '#4f7fc2', '#c2a34f', '#5aa87a', '#8b6fc2', '#c27f4f'];
-      for (let i = 0; i < count; i++) {
-        if (vertical) out += `<rect x="${bx + (i % 3) * 9}" y="${by + Math.floor(i / 3) * 13}" width="7" height="11" rx="1.5" fill="${cols[i % cols.length]}" opacity=".75"/>`;
-        else out += `<rect x="${bx + i * 10}" y="${by}" width="8" height="16" rx="1.5" fill="${cols[i % cols.length]}" opacity=".75"/>`;
-      }
-      return out;
-    };
-    return `
-    <ellipse cx="${x + 180}" cy="${y + 200}" rx="140" ry="110" fill="${r.color}" opacity=".06"/>
-    <!-- 책장(상단) -->
-    <rect x="${x + 60}" y="${y + 74}" width="200" height="30" rx="3" fill="#16233a" stroke="#2b4368"/>
-    ${books(x + 68, y + 80, 18, false)}
-    <rect x="${x + 60}" y="${y + 106}" width="200" height="6" rx="2" fill="#22334f"/>
-    <!-- 책장(좌측) -->
-    <rect x="${x + 16}" y="${y + 130}" width="34" height="150" rx="3" fill="#16233a" stroke="#2b4368"/>
-    ${books(x + 22, y + 138, 12, true)}
-    <!-- 서가(하단) -->
-    <rect x="${x + 24}" y="${y + 288}" width="240" height="30" rx="3" fill="#16233a" stroke="#2b4368"/>
-    ${books(x + 32, y + 294, 21, false)}
-    <!-- 열람 테이블 -->
-    <rect x="${x + 108}" y="${y + 152}" width="150" height="86" rx="12" fill="#182742" stroke="${r.color}" stroke-opacity=".4"/>
-    <rect x="${x + 118}" y="${y + 162}" width="58" height="34" rx="3" fill="#e9f2ff" opacity=".85" transform="rotate(-8 ${x + 147} ${y + 179})"/>
-    <rect x="${x + 118}" y="${y + 162}" width="27" height="34" rx="3" fill="#f7fbff" opacity=".9" transform="rotate(-8 ${x + 131} ${y + 179})"/>
-    ${line(x + 147, y + 160, x + 147, y + 196, '', 'stroke="#9fb6d0" stroke-width="1" transform="rotate(-8 ' + (x + 147) + ' ' + (y + 179) + ')"')}
-    <!-- 램프 -->
-    <circle cx="${x + 232}" cy="${y + 168}" r="18" fill="#ffce5c" opacity=".12"/>
-    <circle cx="${x + 232}" cy="${y + 168}" r="6" fill="#ffce5c" opacity=".75"/>
-    ${line(x + 232, y + 174, x + 232, y + 186, '', 'stroke="#8fb4dd" stroke-width="2"')}
-    <!-- 보관 상자 -->
-    <rect x="${x + 262}" y="${y + 210}" width="46" height="34" rx="3" fill="#3a3320" stroke="#6b5a2b"/>
-    <rect x="${x + 262}" y="${y + 222}" width="46" height="4" fill="#c2a34f" opacity=".5"/>
-    <rect x="${x + 268}" y="${y + 174}" width="40" height="30" rx="3" fill="#2c3320" stroke="#5c6b2b"/>
-    <!-- 사다리 -->
-    ${line(x + 300, y + 78, x + 318, y + 190, '', 'stroke="#6f8fb8" stroke-width="2" opacity=".55"')}
-    ${line(x + 312, y + 78, x + 330, y + 190, '', 'stroke="#6f8fb8" stroke-width="2" opacity=".55"')}`;
-  }
-
-  function furnLounge(r) {
-    const { x, y } = r;
-    return `
-    <ellipse cx="${x + 250}" cy="${y + 210}" rx="200" ry="130" fill="${r.color}" opacity=".06"/>
-    <rect x="${x + 250}" y="${y + 14}" width="150" height="76" rx="5" fill="url(#screenG)" stroke="${r.color}" stroke-opacity=".45"/>
-    <rect class="blink b2" x="${x + 262}" y="${y + 30}" width="52" height="6" rx="3" fill="#7ee7ff" opacity=".6"/>
-    <rect class="blink" x="${x + 262}" y="${y + 44}" width="86" height="4" rx="2" fill="${r.color}" opacity=".5"/>
-    ${txt(x + 325, y + 74, 'LOUNGE CAM', 8.5, '#5b7ba6', 'text-anchor="middle" letter-spacing="1.4"')}
-    <rect x="${x + 26}" y="${y + 78}" width="60" height="112" rx="6" fill="#152238" stroke="${r.color}" stroke-opacity=".4"/>
-    <rect x="${x + 34}" y="${y + 88}" width="44" height="56" rx="4" fill="#0a1626" stroke="#2b4368"/>
-    ${[0, 1, 2].map((i) => `<rect class="blink${i === 1 ? ' b2' : i === 2 ? ' b3' : ''}" x="${x + 40}" y="${y + 96 + i * 16}" width="32" height="8" rx="3" fill="${['#ff6b81', '#7ee7ff', '#ffce5c'][i]}" opacity=".65"/>`).join('')}
-    <rect x="${x + 38}" y="${y + 156}" width="36" height="24" rx="3" fill="#0a1626"/>
-    <rect x="${x + 150}" y="${y + 216}" width="230" height="66" rx="20" fill="#22334f" stroke="#33507a"/>
-    <rect x="${x + 162}" y="${y + 224}" width="98" height="46" rx="14" fill="#2b4064"/>
-    <rect x="${x + 268}" y="${y + 224}" width="98" height="46" rx="14" fill="#2b4064"/>
-    <rect x="${x + 150}" y="${y + 268}" width="230" height="18" rx="9" fill="#1b2941"/>
-    <ellipse cx="${x + 265}" cy="${y + 316}" rx="76" ry="22" fill="#16233a" stroke="${r.color}" stroke-opacity=".35"/>
-    <ellipse cx="${x + 265}" cy="${y + 312}" rx="30" ry="9" fill="#cfe0f5" opacity=".18"/>
-    <rect x="${x + 252}" y="${y + 300}" width="12" height="12" rx="3" fill="#e9f2ff" opacity=".7"/>
-    <rect x="${x + 396}" y="${y + 296}" width="60" height="30" rx="15" fill="#2b4064" stroke="#33507a"/>
-    <circle cx="${x + 452}" cy="${y + 300}" r="12" fill="#1f6b46" opacity=".8"/>
-    <circle cx="${x + 444}" cy="${y + 292}" r="8" fill="#2b8a5c" opacity=".8"/>
-    <rect x="${x + 447}" y="${y + 308}" width="14" height="14" rx="3" fill="#3a4a63"/>
-    ${txt(x + 120, y + 260, 'REST ZONE', 10, r.color, 'opacity=".5" letter-spacing="2.4" font-weight="700"')}`;
-  }
-
-  function roomMarkup(r) {
-    const furnMap = { ops: furnOps, dev: furnDev, hall: furnHall, meet: furnMeet, lib: furnLib, lounge: furnLounge };
-    const scale = 1;
-    const labelW = 168;
-    return `
-    <g class="room-group" data-room="${r.id}">
-      <rect class="room-glow" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${r.color}" opacity="0"/>
-      <rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${r.color}" opacity=".055"/>
-      <rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="url(#grid)" opacity=".55"/>
-      ${furnMap[r.id] ? furnMap[r.id](r) : ''}
-      <path d="${wallPaths(r)}" fill="none" stroke="#2b4162" stroke-width="7" stroke-linecap="square"/>
-      <path d="${wallPaths(r)}" fill="none" stroke="#3d5b86" stroke-width="2" stroke-linecap="square" opacity=".7"/>
-      ${doorMarkup(r)}
-      ${(() => {
-        const ly = r.labelBottom ? r.y + r.h - 66 : r.y + 14;
-        return `<rect x="${r.x + 14}" y="${ly}" width="${labelW}" height="52" rx="10" fill="#050b15" opacity=".42"/>
-      <rect x="${r.x + 14}" y="${ly}" width="4" height="52" rx="2" fill="${r.color}"/>
-      ${txt(r.x + 28, ly + 24, r.name, 21, '#e6f2ff', 'font-weight="800" letter-spacing="-.5"')}
-      ${txt(r.x + 28, ly + 41, r.en, 8.5, '#7f9cc0', 'letter-spacing="1.6" font-weight="600"')}`;
-      })()}
-      ${txt(r.x + r.w - 34, r.y + 44, r.icon, 22, '#cfe4ff', 'text-anchor="middle"')}
-    </g>`;
-  }
-
-  function buildMap() {
-    const corridor = { x: 60, y: 360, w: 1280, h: 140 };
-    let s = '';
-    s += `<defs>
-      <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
-        <path d="M28 0H0V28" fill="none" stroke="rgba(96,160,255,.09)" stroke-width="1"/>
-      </pattern>
-      <pattern id="hazard" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-        <rect width="22" height="22" fill="#12161f"/>
-        <rect width="11" height="22" fill="#f2c14e"/>
-      </pattern>
-      <linearGradient id="screenG" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#0a1c31"/><stop offset="1" stop-color="#050d18"/>
-      </linearGradient>
-      <radialGradient id="spot">
-        <stop offset="0" stop-color="#8fd8ff" stop-opacity=".16"/>
-        <stop offset="1" stop-color="#8fd8ff" stop-opacity="0"/>
-      </radialGradient>
-      <radialGradient id="vign">
-        <stop offset=".55" stop-color="#000" stop-opacity="0"/>
-        <stop offset="1" stop-color="#000" stop-opacity=".55"/>
-      </radialGradient>
-    </defs>`;
-
-    // 건물
-    s += `<rect x="26" y="26" width="1348" height="848" rx="26" fill="#060c17" stroke="#16233a" stroke-width="2"/>`;
-    s += `<rect x="60" y="60" width="1280" height="780" fill="#0c1626"/>`;
-    s += `<rect x="60" y="60" width="1280" height="780" fill="url(#grid)"/>`;
-
-    // 복도
-    s += `<rect x="${corridor.x}" y="${corridor.y}" width="${corridor.w}" height="${corridor.h}" fill="#101d31"/>`;
-    s += `<rect x="${corridor.x}" y="${corridor.y}" width="${corridor.w}" height="${corridor.h}" fill="url(#grid)"/>`;
-    s += line(corridor.x + 20, corridor.y + corridor.h / 2, corridor.x + corridor.w - 20, corridor.y + corridor.h / 2, '',
-      'stroke="#2f4a6e" stroke-width="2.4" stroke-dasharray="26 20" opacity=".55"');
-    // 세로 통로 틈
-    s += `<rect x="580" y="60" width="24" height="300" fill="#101d31"/><rect x="796" y="60" width="24" height="300" fill="#101d31"/>`;
-    s += `<rect x="440" y="500" width="24" height="340" fill="#101d31"/><rect x="820" y="500" width="24" height="340" fill="#101d31"/>`;
-
-    // 방
-    ROOMS.forEach((r) => { s += roomMarkup(r); });
-
-    // 복도 장식: 위험 표시 + 조명
-    const strip = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="url(#hazard)" opacity=".28"/>`;
-    s += strip(70, 392, 46, 16) + strip(70, 452, 46, 16);
-    s += strip(560, 392, 64, 16) + strip(560, 452, 64, 16);
-    s += strip(1290, 392, 46, 16) + strip(1290, 452, 46, 16);
-
-    [180, 470, 760, 1050].forEach((lx) => {
-      s += `<rect x="${lx}" y="${corridor.y + 56}" width="96" height="10" rx="5" fill="#7ee7ff" opacity=".22"/>`;
-      s += `<rect x="${lx}" y="${corridor.y + 56}" width="96" height="10" rx="5" fill="#7ee7ff" opacity=".12" filter="blur(6px)"/>`;
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
-    s += `<ellipse cx="330" cy="${corridor.y + 70}" rx="180" ry="70" fill="url(#spot)"/>`;
-    s += `<ellipse cx="1000" cy="${corridor.y + 70}" rx="200" ry="70" fill="url(#spot)"/>`;
-
-    // 안내 표지
-    s += txt(700, 434, '◀ 작전실 · 중앙 홀 · 개발실 ▶', 12, '#5c7ba3', 'text-anchor="middle" letter-spacing="3" opacity=".8"');
-    s += txt(700, 470, '회의실 · 자료실 · 라운지', 10, '#41597c', 'text-anchor="middle" letter-spacing="2.6"');
-
-    // 비네트
-    s += `<rect x="26" y="26" width="1348" height="848" rx="26" fill="url(#vign)" pointer-events="none"/>`;
-    return s;
   }
+  function uid(prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
 
-  /* ============================================================ characters */
-  function statusOf(key) {
-    return STATUSES.find((s) => s.key === key) || STATUSES[1];
-  }
-  function roomOf(id) {
-    return ROOMS.find((r) => r.id === id) || null;
-  }
-  function roomAt(x, y) {
-    return ROOMS.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) || null;
-  }
+  /* ---------------------------------------------------------------- state */
+  var state = null;
+  var settings = null;
+  var bus = null;
+  var syncState = 'connecting';
+  var sayIndex = 0;
+  var editing = null;
+  var detailKind = null;
+  var toastTimer = null;
 
-  function charMarkup(m) {
-    return `
-      <div class="char-body">
-        <div class="flip"><div class="bob">${Ranger.rangerSVG({ color: m.color, glyph: m.glyph, uid: m.id, name: m.name })}</div></div>
-        <div class="status-badge">${statusOf(m.status).icon}</div>
-        <div class="nametag"><span class="dot" style="width:6px;height:6px;border-radius:50%;background:${m.color};display:inline-block"></span>${esc(m.name)}</div>
-        <div class="bubble"></div>
-      </div>`;
-  }
-
-  function ensureChar(m) {
-    let node = S.nodes.get(m.id);
-    if (!node) {
-      node = document.createElement('div');
-      node.className = 'char';
-      node.dataset.id = m.id;
-      node.style.transitionDuration = '0ms';
-      node.innerHTML = charMarkup(m);
-      node.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const mm = S.members.get(m.id);
-        if (!mm) return;
-        const r = roomOf(mm.room);
-        toast(`${mm.name} · ${statusOf(mm.status).label}${r ? ' · ' + r.name : ''}`);
-        flashBubble(mm, mm.bubble && Date.now() - mm.bubble.at < 4000 ? mm.bubble.text : `${statusOf(mm.status).icon} ${statusOf(mm.status).label}`, 3000);
-      });
-      $('chars').appendChild(node);
-      S.nodes.set(m.id, node);
-      node.style.left = (m.x / MAP_W) * 100 + '%';
-      node.style.top = (m.y / MAP_H) * 100 + '%';
-    }
-    node.classList.toggle('me', !!(S.me && m.id === S.me.id));
-    const badge = node.querySelector('.status-badge');
-    if (badge) badge.textContent = statusOf(m.status).icon;
-    const nm = node.querySelector('.nametag');
-    if (nm) nm.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:${m.color};display:inline-block"></span>${esc(m.name)}`;
-    node.style.zIndex = String(100 + Math.round(m.y));
-    return node;
-  }
-
-  function placeChar(m, ms, animate) {
-    const node = ensureChar(m);
-    if (animate && ms) {
-      node.style.transitionDuration = ms + 'ms';
-    } else {
-      node.style.transitionDuration = '0ms';
-    }
-    node.style.left = (m.x / MAP_W) * 100 + '%';
-    node.style.top = (m.y / MAP_H) * 100 + '%';
-    node.style.zIndex = String(100 + Math.round(m.y));
-  }
-
-  function walk(m, x, y) {
-    const node = S.nodes.get(m.id);
-    const dx = x - m.x;
-    if (Math.abs(dx) > 4) node && node.classList.toggle('flip-on', dx < 0);
-    const dist = Math.hypot(x - m.x, y - m.y);
-    const ms = clamp(dist * 2.6, 260, 1900);
-    m.x = x; m.y = y;
-    placeChar(m, ms, true);
-    if (node) {
-      node.classList.add('walking');
-      clearTimeout(node._walkT);
-      node._walkT = setTimeout(() => node.classList.remove('walking'), ms + 40);
-    }
-    return ms;
-  }
-
-  function flashBubble(m, text, ms) {
-    const node = S.nodes.get(m.id);
-    if (!node) return;
-    const b = node.querySelector('.bubble');
-    if (!b) return;
-    b.textContent = text;
-    b.classList.toggle('remote', !(S.me && m.id === S.me.id));
-    b.classList.add('show');
-    clearTimeout(node._bubbleT);
-    node._bubbleT = setTimeout(() => b.classList.remove('show'), ms || 6000);
-  }
-
-  function removeChar(id) {
-    const node = S.nodes.get(id);
-    if (node) {
-      node.style.transition = 'opacity .4s';
-      node.style.opacity = '0';
-      setTimeout(() => node.remove(), 400);
-      S.nodes.delete(id);
-    }
-  }
-
-  /* ================================================================== log */
-  function addLog(entry, local) {
-    const e = {
-      k: entry.k || (entry.who.id + '-' + entry.at),
-      at: entry.at || Date.now(),
-      who: entry.who,
-      text: entry.text,
-      kind: entry.kind || 'info'
-    };
-    if (S.logKeys.has(e.k)) return;
-    S.logKeys.add(e.k);
-    S.log.unshift(e);
-    if (S.log.length > 120) S.log.pop();
-    renderLogRow(e);
-    if (!local) return;
-  }
-
-  function renderLogRow(e) {
-    const li = document.createElement('li');
-    li.className = 'kind-' + e.kind;
-    const color = (e.who && e.who.color) || '#8ba2c4';
-    li.innerHTML = `<time>${fmtTime(e.at)}</time><div class="entry"><span class="who" style="color:${color}">${esc(e.who && e.who.name || 'SYSTEM')}</span> ${esc(e.text)}</div>`;
-    const list = $('logList');
-    list.prepend(li);
-    while (list.children.length > 120) list.lastElementChild.remove();
-  }
-
-  function log(who, text, kind) {
-    const e = {
-      k: (who.id || 'sys') + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-      at: Date.now(),
-      who: { id: who.id, name: who.name, color: who.color, glyph: who.glyph },
-      text: text,
-      kind: kind || 'info'
-    };
-    addLog(e, true);
-    if (S.me && who.id === S.me.id) broadcast({ t: 'l', e: e, f: S.me.id });
-  }
-
-  /* ================================================================ transport */
-  function setConn(status) {
-    S.remoteStatus = status;
-    const badge = $('connBadge');
-    badge.classList.remove('on', 'mid', 'off');
-    badge.classList.add(status === 'on' ? 'on' : status === 'connecting' ? 'mid' : 'off');
-    $('connText').textContent = connLabel();
-  }
-
-  function connLabel() {
-    if (S.mode === 'local') return '탭 동기화';
-    if (S.mode === 'firebase') return S.remoteStatus === 'on' ? 'Firebase 연결' : (S.fbUrl ? 'Firebase 대기' : 'Firebase 미설정');
-    return S.remoteStatus === 'on' ? '공개 릴레이 연결' : '릴레이 접속 중…';
-  }
-
-  function onBusMessage(d) {
-    if (!d || !d.t) return;
-    if (d.f && S.me && d.f === S.me.id) return;
-    if (d.t === 'm' && d.m) {
-      const m = d.m;
-      if (!m.id) return;
-      if (S.me && m.id === S.me.id) return;
-      const prev = S.members.get(m.id);
-      const clean = sanitizeMember(m);
-      clean.lastSeen = Date.now();
-      S.members.set(clean.id, clean);
-      if (!prev) {
-        ensureChar(clean);
-        renderMembers();
-      }
-      if (!prev) {
-        placeChar(clean);
-      } else if (prev.x !== clean.x || prev.y !== clean.y) {
-        const dist = Math.hypot(clean.x - prev.x, clean.y - prev.y);
-        const node = ensureChar(clean);
-        if (Math.abs(clean.x - prev.x) > 4) node.classList.toggle('flip-on', clean.x < prev.x);
-        placeChar(clean, clamp(dist * 2.6, 260, 1900), true);
-        node.classList.add('walking');
-        clearTimeout(node._walkT);
-        node._walkT = setTimeout(() => node.classList.remove('walking'), clamp(dist * 2.6, 260, 1900) + 40);
-      }
-      if (!prev || prev.status !== clean.status) ensureChar(clean);
-      if (clean.bubble && (!prev || !prev.bubble || prev.bubble.at !== clean.bubble.at) && Date.now() - clean.bubble.at < 12000) {
-        flashBubble(clean, clean.bubble.text, 6500);
-      }
-      renderMembers();
-    } else if (d.t === 'l' && d.e) {
-      addLog(d.e, false);
-    } else if (d.t === 'bye' && d.id) {
-      const m = S.members.get(d.id);
-      if (m && m.isBot) return;
-      S.members.delete(d.id);
-      removeChar(d.id);
-      renderMembers();
-      if (m) addLog({ k: 'bye-' + d.id + '-' + Date.now(), at: Date.now(), who: m, text: '퇴장했습니다.', kind: 'system' }, false);
-    }
-  }
-
-  function sanitizeMember(m) {
+  function seedState() {
+    var now = Date.now();
+    var t = todayISO();
+    var tm = addDays(t, 1);
     return {
-      id: String(m.id).slice(0, 40),
-      name: String(m.name || '피클').slice(0, 14),
-      glyph: String(m.glyph || 'ㅎ').slice(0, 1),
-      color: /^#[0-9a-f]{3,8}$/i.test(m.color || '') ? m.color : '#58b7f0',
-      role: String(m.role || '').slice(0, 40),
-      x: clamp(Number(m.x) || 700, 70, 1330),
-      y: clamp(Number(m.y) || 430, 70, 830),
-      room: String(m.room || ''),
-      status: STATUSES.some((s) => s.key === m.status) ? m.status : 'focus',
-      bubble: m.bubble && typeof m.bubble.text === 'string'
-        ? { text: String(m.bubble.text).slice(0, 90), at: Number(m.bubble.at) || Date.now() } : null,
-      isBot: !!m.isBot,
-      lastSeen: Number(m.lastSeen) || Date.now()
+      schedules: {
+        s1: { id: 's1', date: tm, time: '08:25', title: '수원페이', done: false, updatedAt: now },
+        s2: { id: 's2', date: tm, time: '10:00', title: '피아노결제', done: false, updatedAt: now },
+        s3: { id: 's3', date: tm, time: '11:00', title: '라오스 프로젝트', done: false, updatedAt: now }
+      },
+      projects: {
+        p1: {
+          id: 'p1', title: '라오스 프로젝트', updatedAt: now,
+          tasks: [
+            { id: 'p1t1', text: '시스템 사용자 정보 등록', done: false },
+            { id: 'p1t2', text: '그룹 정보 등록', done: false },
+            { id: 'p1t3', text: '권한 점검', done: false }
+          ]
+        }
+      },
+      watchers: {
+        w1: { id: 'w1', title: '크레마클럽 반값 핫딜', interval: '6h', note: '예스24', active: true, updatedAt: now }
+      },
+      memos: {
+        m1: { id: 'm1', date: t, text: '라오스 프로젝트 시작', updatedAt: now }
+      },
+      checks: {
+        c1: { id: 'c1', text: '수원페이 잔액 확인', done: false, doneAt: '', updatedAt: now },
+        c2: { id: 'c2', text: '피아노 결제 카드 확인', done: false, doneAt: '', updatedAt: now },
+        c3: { id: 'c3', text: '라오스 프로젝트 자료 정리', done: true, doneAt: t, updatedAt: now }
+      }
     };
   }
 
-  function broadcast(msg) {
-    if (!S.me) return;
-    const m = Object.assign({}, msg, { f: S.me.id });
-    if (S.busLocal) S.busLocal.send(m);
-    if (S.busRemote) {
-      try { S.busRemote.send(m); } catch (e) {}
+  function normalize(s) {
+    var base = { schedules: {}, projects: {}, watchers: {}, memos: {}, checks: {} };
+    if (!s || typeof s !== 'object') return base;
+    KINDS.forEach(function (k) {
+      var src = s[k];
+      if (!src || typeof src !== 'object') return;
+      Object.keys(src).forEach(function (id) {
+        var it = src[id];
+        if (!it || typeof it !== 'object') return;
+        it.id = it.id || id;
+        if (!it.updatedAt) it.updatedAt = Date.now();
+        if (k === 'projects' && !Array.isArray(it.tasks)) it.tasks = [];
+        if (k === 'projects') {
+          it.tasks.forEach(function (t) { if (!t.id) t.id = uid('t'); });
+        }
+        base[k][id] = it;
+      });
+    });
+    return base;
+  }
+
+  function loadState() {
+    var raw = null;
+    try { raw = localStorage.getItem(STORE_KEY); } catch (e) {}
+    if (!raw) return seedState();
+    try {
+      var parsed = JSON.parse(raw);
+      var s = normalize(parsed);
+      if (!Object.keys(s.schedules).length && !Object.keys(s.checks).length &&
+          !Object.keys(s.projects).length && !Object.keys(s.memos).length &&
+          !Object.keys(s.watchers).length) return seedState();
+      return s;
+    } catch (e) { return seedState(); }
+  }
+
+  function saveLocal() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
+  }
+
+  function loadSettings() {
+    var s = null;
+    try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null'); } catch (e) {}
+    var room = (s && s.room) || '0501';
+    var mode = (s && s.mode) || 'relay';
+    var h = (location.hash || '').match(/r=([A-Za-z0-9_-]{1,8})/);
+    if (h) room = h[1];
+    return { room: room, mode: mode };
+  }
+  function saveSettings() {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
+  }
+
+  /* --------------------------------------------------------------- helpers */
+  function live(kind) {
+    var out = [];
+    var src = state[kind] || {};
+    Object.keys(src).forEach(function (id) {
+      var it = src[id];
+      if (it && !it.deleted) out.push(it);
+    });
+    return out;
+  }
+  function byDateTime(a, b) {
+    return (a.date + a.time).localeCompare(b.date + b.time);
+  }
+  function upcomingSchedules() {
+    var t = todayISO();
+    return live('schedules').filter(function (s) { return !s.done && s.date >= t; }).sort(byDateTime);
+  }
+  function openTasks() {
+    var n = 0;
+    live('projects').forEach(function (p) {
+      p.tasks.forEach(function (t) { if (!t.done) n++; });
+    });
+    return n;
+  }
+  function doneToday() {
+    var t = todayISO();
+    var n = live('schedules').filter(function (s) { return s.done && s.date === t; }).length;
+    n += live('checks').filter(function (c) { return c.done && c.doneAt === t; }).length;
+    return n;
+  }
+
+  /* ---------------------------------------------------------------- toast */
+  function toast(msg) {
+    var el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 1900);
+  }
+
+  /* -------------------------------------------------------------- mutation */
+  function touch(kind, id, fn) {
+    var item = state[kind][id];
+    if (!item) return;
+    fn(item);
+    item.updatedAt = Date.now();
+    saveLocal();
+    publishItems(kind, [id]);
+    renderAll();
+  }
+  function removeItem(kind, id) {
+    var item = state[kind][id];
+    if (!item) return;
+    item.deleted = true;
+    item.updatedAt = Date.now();
+    saveLocal();
+    publishItems(kind, [id]);
+    renderAll();
+  }
+  function addItem(kind, item) {
+    state[kind][item.id] = item;
+    saveLocal();
+    publishItems(kind, [item.id]);
+    renderAll();
+  }
+
+  /* ----------------------------------------------------------------- sync */
+  function publishItems(kind, ids) {
+    if (!bus) return;
+    var d = {};
+    var any = false;
+    ids.forEach(function (id) {
+      if (state[kind] && state[kind][id]) { d[id] = state[kind][id]; any = true; }
+    });
+    if (any) bus.send({ t: 's', f: CLIENT, k: kind, d: d });
+  }
+  function publishAll() {
+    if (!bus) return;
+    KINDS.forEach(function (k) {
+      bus.send({ t: 's', f: CLIENT, k: k, d: state[k] });
+    });
+  }
+
+  function mergeOne(kind, item) {
+    if (!item || !item.id) return false;
+    var cur = state[kind][item.id];
+    if (!cur || (item.updatedAt || 0) > (cur.updatedAt || 0)) {
+      state[kind][item.id] = item;
+      return true;
+    }
+    return false;
+  }
+  function onMessage(m) {
+    if (!m || m.f === CLIENT) return;
+    if (m.t === 'q') { publishAll(); return; }
+    if (m.t !== 's') return;
+    var changed = false;
+    if (m.all) {
+      KINDS.forEach(function (k) {
+        var d = m.all[k] || {};
+        Object.keys(d).forEach(function (id) { if (mergeOne(k, d[id])) changed = true; });
+      });
+    } else if (m.k && m.d && state[m.k]) {
+      Object.keys(m.d).forEach(function (id) { if (mergeOne(m.k, m.d[id])) changed = true; });
+    }
+    if (changed) { saveLocal(); renderAll(); }
+  }
+
+  function setSyncState(st) {
+    syncState = st;
+    var badge = document.getElementById('liveBadge');
+    badge.dataset.sync = st;
+    var el = document.getElementById('syncStatus');
+    if (el) {
+      el.dataset.sync = st;
+      el.textContent =
+        st === 'on' ? '실시간 연결됨 · 코드 ' + settings.room :
+        st === 'off' ? '연결이 끊겼어요. 다시 연결을 시도합니다.' :
+        '연결 중… (코드 ' + settings.room + ')';
     }
   }
 
-  function sendMe() {
-    if (!S.me) return;
-    const payload = Object.assign({}, S.me, { lastSeen: Date.now() });
-    broadcast({ t: 'm', m: payload });
+  function connectSync() {
+    if (bus) { try { bus.close(); } catch (e) {} bus = null; }
+    setSyncState('connecting');
+    if (typeof window.SYNC === 'undefined') { setSyncState('off'); return; }
+    bus = window.SYNC.create(settings.mode, {
+      room: settings.room,
+      topicRoot: 'clover-office/v1',
+      onStatus: function (st) {
+        setSyncState(st);
+        if (st === 'on') {
+          bus.send({ t: 'q', f: CLIENT });
+          setTimeout(publishAll, 500);
+        }
+      },
+      onMessage: onMessage
+    });
+    bus.connect();
   }
 
-  function connectTransports() {
-    if (S.busLocal) { try { S.busLocal.close(); } catch (e) {} }
-    if (S.busRemote) { try { S.busRemote.close(); } catch (e) {} }
-    S.busLocal = SYNC.create('local', { room: S.room, onMessage: onBusMessage, onStatus: () => {} });
-    S.busLocal.connect();
+  /* -------------------------------------------------------------- metrics */
+  function renderMetrics() {
+    var mods = live('watchers').filter(function (w) { return w.active; }).length + live('projects').length;
+    var vals = [
+      { k: 'mod', label: '가동 모듈', n: mods },
+      { k: 'done', label: '오늘 완료', n: doneToday() },
+      { k: 'run', label: '진행 중', n: upcomingSchedules().length + openTasks() },
+      { k: 'memo', label: '대기 메모', n: live('memos').length }
+    ];
+    document.getElementById('metrics').innerHTML = vals.map(function (v) {
+      return '<button class="metric" type="button" data-k="' + v.k + '" aria-label="' + v.label + ' ' + v.n + '">' +
+        '<b>' + v.n + '</b><small>' + v.label + '</small></button>';
+    }).join('');
+  }
 
-    if (S.mode === 'local') {
-      S.busRemote = null;
-      setConn('on');
+  /* ---------------------------------------------------------------- cards */
+  var CARDS = [
+    { kind: 'schedules', cls: 'pink', emo: '📅', title: '일정' },
+    { kind: 'projects', cls: 'blue', emo: '🚀', title: '프로젝트' },
+    { kind: 'watchers', cls: 'green', emo: '🔍', title: '자동 감시' },
+    { kind: 'memos', cls: 'amber', emo: '📝', title: '회고 · 메모' }
+  ];
+
+  function cardContent(kind) {
+    var lines = [], badge = '';
+    if (kind === 'schedules') {
+      var up = upcomingSchedules();
+      var t = todayISO();
+      var todayUp = up.filter(function (s) { return s.date === t; });
+      badge = '예약 ' + up.length;
+      (todayUp.length ? todayUp : up).slice(0, 3).forEach(function (s) {
+        lines.push('<div class="card-line"><span class="t">' + esc(s.time) + '</span><span class="x">' +
+          esc(s.title) + (s.date !== t ? ' · ' + dayLabel(s.date) : '') + '</span></div>');
+      });
+      if (!up.length) lines.push('<div class="card-empty">잡힌 일정이 없어요. 여유로운 하루!</div>');
+      else if (up.length > 3) lines.push('<div class="card-more">외 ' + (up.length - 3) + '건 더</div>');
+    }
+    if (kind === 'projects') {
+      var ps = live('projects');
+      var remaining = openTasks();
+      badge = remaining ? remaining + '개 남음' : '완료';
+      ps.slice(0, 1).forEach(function (p) {
+        var d = p.tasks.filter(function (x) { return x.done; }).length;
+        lines.push('<div class="card-line"><span class="t">' + d + '/' + p.tasks.length + '</span><span class="x">' + esc(p.title) + '</span></div>');
+        p.tasks.filter(function (x) { return !x.done; }).slice(0, 2).forEach(function (x) {
+          lines.push('<div class="card-line"><span class="t">·</span><span class="x">' + esc(x.text) + '</span></div>');
+        });
+      });
+      if (!ps.length) lines.push('<div class="card-empty">진행 중인 프로젝트를 추가해 보세요.</div>');
+      else if (ps.length > 1) lines.push('<div class="card-more">프로젝트 ' + ps.length + '개</div>');
+    }
+    if (kind === 'watchers') {
+      var ws = live('watchers');
+      var on = ws.filter(function (w) { return w.active; }).length;
+      badge = on + '개 감시';
+      ws.slice(0, 3).forEach(function (w) {
+        lines.push('<div class="card-line"><span class="t">' + esc(w.interval) + '</span><span class="x">' +
+          esc(w.title) + '</span></div>');
+      });
+      if (!ws.length) lines.push('<div class="card-empty">지켜볼 핫딜·공지를 등록해 두세요.</div>');
+    }
+    if (kind === 'memos') {
+      var ms = live('memos').slice().sort(function (a, b) { return (b.date || '').localeCompare(a.date || ''); });
+      badge = ms.length + '개';
+      ms.slice(0, 3).forEach(function (m) {
+        lines.push('<div class="card-line"><span class="t">' + shortDate(m.date) + '</span><span class="x">' + esc(m.text) + '</span></div>');
+      });
+      if (!ms.length) lines.push('<div class="card-empty">오늘의 한 줄을 남겨 보세요.</div>');
+    }
+    return { lines: lines.join(''), badge: badge };
+  }
+
+  function renderCards() {
+    document.getElementById('cards').innerHTML = CARDS.map(function (c) {
+      var info = cardContent(c.kind);
+      return '<article class="card is-' + c.cls + '">' +
+        '<div class="card-head">' +
+          '<div class="card-title"><span class="emo" aria-hidden="true">' + c.emo + '</span>' + c.title + '</div>' +
+          '<span class="card-badge">' + info.badge + '</span>' +
+        '</div>' +
+        '<div class="card-body">' + info.lines + '</div>' +
+        '<button class="card-btn" type="button" data-open="' + c.kind + '">상세 보기 <span class="arw" aria-hidden="true">→</span></button>' +
+      '</article>';
+    }).join('');
+  }
+
+  /* ------------------------------------------------------------------ say */
+  function sayLines() {
+    var t = todayISO();
+    var up = upcomingSchedules();
+    var remain = live('checks').filter(function (c) { return !c.done; }).length;
+    var prj = live('projects')[0];
+    var task = prj && prj.tasks.filter(function (x) { return !x.done; })[0];
+    var w = live('watchers').filter(function (x) { return x.active; })[0];
+    var done = doneToday();
+    var out = [];
+    if (up.length) {
+      out.push('일정 <b class="hl">' + up.length + '건</b> 남았고, 체크 <b class="hl">' + remain + '개</b> 남았어!');
+    } else {
+      out.push('오늘 남은 일정은 없어. 체크 <b class="hl">' + remain + '개</b>만 마저 하자!');
+    }
+    if (prj && task) out.push('「' + esc(prj.title) + '」 진행 중 — 다음은 <b class="hl">' + esc(task.text) + '</b>!');
+    else if (prj) out.push('「' + esc(prj.title) + '」 작업이 모두 끝났어. 멋져!');
+    if (w) out.push(esc(w.title) + ', <b class="hl">' + esc(w.interval) + '</b>마다 지켜보는 중이야.');
+    out.push('오늘 <b class="hl">' + done + '개</b> 완료. 천천히 가도 괜찮아!');
+    return out;
+  }
+
+  function renderSay() {
+    var lines = sayLines();
+    sayIndex = sayIndex % lines.length;
+    document.getElementById('sayText').innerHTML = lines[sayIndex];
+  }
+
+  /* ------------------------------------------------------------- schedule */
+  function scheduleRow(s, opts) {
+    opts = opts || {};
+    var isEditing = editing && editing.kind === 'schedules' && editing.id === s.id;
+    if (isEditing) {
+      return '<form class="row form-row" data-kind="schedules" data-id="' + s.id + '">' +
+        '<div class="form-grid">' +
+          '<input class="wide" name="title" value="' + esc(s.title) + '" maxlength="40" required aria-label="일정 이름">' +
+          '<input type="date" name="date" value="' + s.date + '" required aria-label="날짜">' +
+          '<input type="time" name="time" value="' + s.time + '" required aria-label="시간">' +
+        '</div>' +
+        '<div class="mini-acts"><button class="mini-btn" type="button" data-act="cancel">취소</button>' +
+        '<button class="mini-btn primary" type="submit">저장</button></div>' +
+      '</form>';
+    }
+    var meta = opts.dateLabel === false ? s.time : s.time + ' · ' + dayLabel(s.date);
+    return '<div class="row' + (s.done ? ' done' : '') + '" data-kind="schedules" data-id="' + s.id + '">' +
+      '<button class="tick" type="button" data-act="tick" aria-label="완료 표시" aria-pressed="' + (!!s.done) + '">✓</button>' +
+      '<div class="row-main"><div class="row-title">' + esc(s.title) + '</div>' +
+      '<div class="row-meta">' + esc(meta) + '</div></div>' +
+      '<div class="row-acts">' +
+        '<button class="icon-act" type="button" data-act="edit" aria-label="수정">✎</button>' +
+        '<button class="icon-act" type="button" data-act="del" aria-label="삭제">🗑</button>' +
+      '</div></div>';
+  }
+
+  function sortedSchedules() {
+    var t = todayISO();
+    return live('schedules').slice().sort(function (a, b) {
+      var ra = (!a.done && a.date >= t) ? 0 : 1;
+      var rb = (!b.done && b.date >= t) ? 0 : 1;
+      if (ra !== rb) return ra - rb;
+      return byDateTime(a, b);
+    });
+  }
+
+  function renderSchedule() {
+    var all = sortedSchedules();
+    var up = upcomingSchedules();
+    document.getElementById('scheduleBadge').textContent = '예약 ' + up.length;
+    var list = document.getElementById('scheduleList');
+    if (!all.length) {
+      list.innerHTML = '<div class="empty">아직 일정이 없어요.<br>위에서 첫 일정을 추가해 보세요.</div>';
       return;
     }
-    S.busRemote = SYNC.create(S.mode, {
-      room: S.room,
-      url: S.fbUrl,
-      onMessage: onBusMessage,
-      onStatus: (st) => setConn(st)
-    });
-    setConn('connecting');
-    S.busRemote.connect();
-  }
-
-  /* ================================================================== bots */
-  const botTimers = [];
-  function startBots() {
-    stopBots();
-    if (!S.botsEnabled) return;
-    BOTS.forEach((b) => {
-      const room = roomOf(b.room);
-      const m = sanitizeMember({
-        id: b.id, name: b.name, glyph: b.glyph, color: b.color, role: b.role,
-        x: room.x + room.w / 2 + rnd(-70, 70),
-        y: room.y + room.h / 2 + rnd(-50, 90),
-        room: room.id, status: room.status, isBot: true
-      });
-      S.members.set(m.id, m);
-      placeChar(m);
-      const timer = setInterval(() => botTick(b, m), rnd(5200, 11000));
-      botTimers.push(timer);
-    });
-    renderMembers();
-  }
-  function stopBots() {
-    while (botTimers.length) clearInterval(botTimers.pop());
-    BOTS.forEach((b) => {
-      const m = S.members.get(b.id);
-      if (m && m.isBot) {
-        S.members.delete(b.id);
-        removeChar(b.id);
+    var html = '';
+    var lastLabel = null;
+    all.forEach(function (s) {
+      var label = dayLabel(s.date);
+      var isGrouped = all.length > 6;
+      if (isGrouped && label !== lastLabel) {
+        html += '<div class="row-meta" style="padding:6px 4px 0;font-weight:800;color:#A2927C">' + esc(label) + '</div>';
+        lastLabel = label;
       }
+      html += scheduleRow(s, { dateLabel: !isGrouped });
     });
-    renderMembers();
-  }
-  function botTick(b, m) {
-    if (!S.botsEnabled) return;
-    const roll = Math.random();
-    if (roll < 0.62) {
-      const target = Math.random() < 0.7 ? roomOf(b.room) : pick(ROOMS);
-      const tx = target.x + rnd(50, target.w - 50);
-      const ty = target.y + rnd(70, target.h - 40);
-      const from = roomOf(m.room);
-      walk(m, tx, ty);
-      const arrived = (target.id !== m.room);
-      m.room = target.id;
-      setTimeout(() => {
-        m.status = target.status;
-        const node = ensureChar(m);
-        const badge = node.querySelector('.status-badge');
-        if (badge) badge.textContent = statusOf(m.status).icon;
-        renderMembers();
-        if (arrived && Math.random() < 0.45) log(m, `→ ${target.name} 이동`, 'move');
-      }, clamp(Math.hypot(tx - m.x, ty - m.y) * 2.6, 260, 1900) + 60);
-      void from;
-    } else if (roll < 0.82) {
-      const s = pick(STATUSES.filter((x) => x.key !== m.status));
-      m.status = s.key;
-      ensureChar(m);
-      renderMembers();
-      log(m, `상태 변경 · ${s.label}`, 'status');
-    } else {
-      const text = Math.random() < 0.75 ? pick(b.lines) : pick(COMMON_LINES);
-      m.bubble = { text: text, at: Date.now() };
-      flashBubble(m, text, 6000);
-      log(m, text, 'say');
-    }
+    list.innerHTML = html;
   }
 
-  /* ================================================================== ui */
-  function renderMembers() {
-    const list = $('memberList');
-    const arr = [...S.members.values()].sort((a, b) => {
-      if (S.me && a.id === S.me.id) return -1;
-      if (S.me && b.id === S.me.id) return 1;
-      return a.isBot - b.isBot;
+  /* ---------------------------------------------------------------- checks */
+  function renderChecks() {
+    var items = live('checks').slice().sort(function (a, b) {
+      if (!!a.done !== !!b.done) return a.done ? 1 : -1;
+      return (a.updatedAt || 0) - (b.updatedAt || 0);
     });
-    $('memberCount').textContent = String(arr.length);
-    list.innerHTML = arr.map((m) => {
-      const r = roomOf(m.room);
-      return `<li data-id="${esc(m.id)}" class="${S.me && m.id === S.me.id ? 'me' : ''}">
-        <div class="mini-ava" style="background:${m.color}">${esc(m.glyph)}</div>
-        <div>
-          <div class="m-name">${esc(m.name)}${m.isBot ? ' <span style="opacity:.45;font-weight:400">demo</span>' : ''}</div>
-          <div class="m-sub">${r ? r.name : '이동 중'} · ${esc(m.role || '피클')}</div>
-        </div>
-        <div class="m-status">${statusOf(m.status).icon} ${statusOf(m.status).label}</div>
-      </li>`;
+    var done = items.filter(function (c) { return c.done; }).length;
+    document.getElementById('checkBadge').textContent = done + '/' + items.length;
+    var bar = document.getElementById('checkProgress');
+    bar.style.width = items.length ? Math.round(done / items.length * 100) + '%' : '0%';
+    document.getElementById('clearDoneChecks').hidden = done === 0;
+    var list = document.getElementById('checkList');
+    if (!items.length) {
+      list.innerHTML = '<div class="empty">체크할 일을 추가해 보세요.</div>';
+      return;
+    }
+    list.innerHTML = items.map(function (c) {
+      return '<div class="row' + (c.done ? ' done' : '') + '" data-kind="checks" data-id="' + c.id + '">' +
+        '<button class="tick" type="button" data-act="tick" aria-label="체크" aria-pressed="' + (!!c.done) + '">✓</button>' +
+        '<div class="row-main"><div class="row-title">' + esc(c.text) + '</div>' +
+        (c.done && c.doneAt ? '<div class="row-meta">' + dayLabel(c.doneAt) + ' 완료</div>' : '') + '</div>' +
+        '<div class="row-acts"><button class="icon-act" type="button" data-act="del" aria-label="삭제">🗑</button></div>' +
+      '</div>';
     }).join('');
-    list.querySelectorAll('li').forEach((li) => {
-      li.addEventListener('click', () => {
-        const m = S.members.get(li.dataset.id);
-        if (!m) return;
-        flashBubble(m, `${statusOf(m.status).icon} ${statusOf(m.status).label}`, 3500);
-      });
-    });
   }
 
-  function renderStatusRow() {
-    const row = $('statusRow');
-    row.innerHTML = STATUSES.map((s) =>
-      `<button class="status-btn ${S.me && S.me.status === s.key ? 'active' : ''}" data-status="${s.key}">${s.icon} ${s.label}</button>`
-    ).join('');
-    row.querySelectorAll('button').forEach((b) => {
-      b.addEventListener('click', () => setMyStatus(b.dataset.status));
-    });
-  }
+  /* ---------------------------------------------------------------- detail */
+  var DETAIL_TITLES = {
+    schedules: '📅 일정', projects: '🚀 프로젝트',
+    watchers: '🔍 자동 감시', memos: '📝 회고 · 메모'
+  };
+  var DETAIL_FOOT = {
+    schedules: '일정은 이 기기에 저장되고, 같은 동기화 코드를 쓰는 기기와 실시간으로 함께 바뀝니다.',
+    projects: '프로젝트 작업을 눌러 완료 표시할 수 있어요. 진행률이 카드와 요약에 바로 반영됩니다.',
+    watchers: '감시 항목은 기록용이에요. 실제 확인은 클로버의 예약 작업이 맡고, 여기서 결과를 함께 봅니다.',
+    memos: '짧아도 괜찮아요. 오늘의 한 줄이 쌓이면 회고가 됩니다.'
+  };
 
-  function renderMe() {
-    if (!S.me) return;
-    $('meAvatar').innerHTML = Ranger.avatarSVG({ color: S.me.color, glyph: S.me.glyph, uid: S.me.id });
-    $('meName').textContent = S.me.name;
-    $('meRole').textContent = S.me.role || '피클';
-    const r = roomOf(S.me.room);
-    $('meSub').textContent = `${statusOf(S.me.status).icon} ${statusOf(S.me.status).label}${r ? ' · ' + r.name : ''}`;
-    renderStatusRow();
-  }
-
-  function setMyStatus(key) {
-    if (!S.me) return;
-    const changed = S.me.status !== key;
-    S.me.status = key;
-    ensureChar(S.me);
-    renderMe();
-    if (changed) {
-      log(S.me, `상태 변경 · ${statusOf(key).label}`, 'status');
-      sendMe();
+  function detailFormHTML(kind) {
+    if (kind === 'schedules') {
+      return '<input class="wide" name="title" maxlength="40" placeholder="일정 이름 (예: 수원페이)" required>' +
+        '<input type="date" name="date" value="' + todayISO() + '" required aria-label="날짜">' +
+        '<input type="time" name="time" value="09:00" required aria-label="시간">' +
+        '<button class="add-btn" type="submit">일정 추가</button>';
     }
-  }
-
-  function setMyRoomByPoint(x, y) {
-    const r = roomAt(x, y);
-    const id = r ? r.id : '';
-    $('whereAmI').textContent = '📍 ' + (r ? r.name : '복도');
-    if (id !== S.me.room) {
-      const changed = !!r;
-      S.me.room = id;
-      if (changed) S.me.status = r.status;
-      renderMe();
+    if (kind === 'projects') {
+      return '<input class="wide" name="title" maxlength="40" placeholder="프로젝트 이름" required>' +
+        '<button class="add-btn" type="submit">프로젝트 추가</button>';
     }
+    if (kind === 'watchers') {
+      return '<input class="wide" name="title" maxlength="40" placeholder="감시할 것 (예: 크레마클럽 반값 핫딜)" required>' +
+        '<input name="interval" maxlength="10" placeholder="주기 (예: 6h)" value="6h">' +
+        '<input name="note" maxlength="24" placeholder="메모 (예: 예스24)">' +
+        '<button class="add-btn" type="submit">감시 추가</button>';
+    }
+    return '<textarea class="wide" name="text" maxlength="160" placeholder="오늘의 회고 한 줄" required></textarea>' +
+      '<button class="add-btn" type="submit">메모 추가</button>';
   }
 
-  function moveMeTo(x, y) {
-    if (!S.me) return;
-    x = clamp(x, 80, 1320); y = clamp(y, 80, 820);
-    const fromRoom = S.me.room;
-    walk(S.me, x, y);
-    const r = roomAt(x, y);
-    S.me.room = r ? r.id : '';
-    if (r) S.me.status = r.status;
-    renderMe();
-    $('whereAmI').textContent = '📍 ' + (r ? r.name : '이동 중');
-    if (r && r.id !== fromRoom) log(S.me, `→ ${r.name} 입장`, 'move');
-    sendMe();
+  function projectBlock(p) {
+    var d = p.tasks.filter(function (t) { return t.done; }).length;
+    var tasks = p.tasks.map(function (t) {
+      return '<button class="task' + (t.done ? ' done' : '') + '" type="button" data-act="task" data-pid="' + p.id + '" data-tid="' + t.id + '">' +
+        '<i aria-hidden="true">✓</i><span>' + esc(t.text) + '</span></button>';
+    }).join('') || '<div class="card-empty">작업을 추가해 보세요.</div>';
+    return '<div class="proj" data-kind="projects" data-id="' + p.id + '">' +
+      '<div class="proj-head">' +
+        '<div class="proj-title">' + esc(p.title) + '</div>' +
+        '<span class="proj-meta">' + d + '/' + p.tasks.length + '</span>' +
+        '<button class="icon-act" type="button" data-act="del" aria-label="삭제">🗑</button>' +
+      '</div>' +
+      '<div class="proj-tasks">' + tasks + '</div>' +
+      '<form class="task-add" data-pid="' + p.id + '">' +
+        '<input name="text" maxlength="40" placeholder="작업 추가" aria-label="작업 추가">' +
+        '<button type="submit" aria-label="작업 추가">+</button>' +
+      '</form>' +
+    '</div>';
   }
 
-  function say(text) {
-    if (!S.me) return;
-    text = String(text || '').trim().slice(0, 70);
-    if (!text) return;
-    S.me.bubble = { text, at: Date.now() };
-    flashBubble(S.me, text, 6500);
-    log(S.me, text, 'say');
-    sendMe();
-  }
-
-  /* ================================================================= modals */
-  function openModal(id) { $(id).classList.add('open'); $(id).setAttribute('aria-hidden', 'false'); }
-  function closeModal(id) { $(id).classList.remove('open'); $(id).setAttribute('aria-hidden', 'true'); }
-
-  function buildSwatches(container, selected, onPick) {
-    container.innerHTML = Ranger.PALETTE.map((p, i) =>
-      `<button type="button" class="swatch ${p.color === selected ? 'active' : ''}" data-color="${p.color}" data-glyph="${p.glyph}"
-        style="background:linear-gradient(160deg, ${Ranger.shade(p.color, 35)}, ${p.color})" title="${p.name}">${p.glyph}</button>`
-    ).join('') + `<label class="swatch" style="background:#1b2740;border:1px dashed #3d5b86;font-size:10px;cursor:pointer" title="직접 선택">＋
-        <input type="color" value="${selected}" style="opacity:0;position:absolute;inset:0;cursor:pointer" id="customColor"/></label>`;
-    container.querySelectorAll('.swatch[data-color]').forEach((b) => {
-      b.addEventListener('click', () => {
-        container.querySelectorAll('.swatch').forEach((x) => x.classList.remove('active'));
-        b.classList.add('active');
-        onPick({ color: b.dataset.color, glyph: b.dataset.glyph });
-      });
-    });
-    const cc = container.querySelector('#customColor');
-    if (cc) cc.addEventListener('input', (e) => {
-      container.querySelectorAll('.swatch').forEach((x) => x.classList.remove('active'));
-      onPick({ color: e.target.value });
-    });
-  }
-
-  let pendingPick = { color: '#58b7f0', glyph: 'ㅎ' };
-
-  function openJoin(isRename) {
-    const prof = S.me || { name: '클로버', glyph: 'ㅎ', color: '#58b7f0' };
-    $('joinName').value = prof.name || '클로버';
-    $('joinGlyph').value = prof.glyph || 'ㅎ';
-    $('joinRoom').value = S.room;
-    $('joinRoom').disabled = !!isRename;
-    pendingPick = { color: prof.color || '#58b7f0', glyph: prof.glyph || 'ㅎ' };
-    buildSwatches($('joinSwatches'), pendingPick.color, (p) => {
-      pendingPick = Object.assign({}, pendingPick, p);
-      if (p.glyph) $('joinGlyph').value = p.glyph;
-    });
-    $('joinBtn').textContent = isRename ? '⚡ 변경 적용' : '⚡ 변신하고 입장';
-    $('joinBtn').dataset.rename = isRename ? '1' : '';
-    openModal('joinModal');
-  }
-
-  /* ================================================================= boot */
-  function loadProfile() {
-    try {
-      const raw = localStorage.getItem(LS_KEY);
-      if (!raw) return null;
-      const p = JSON.parse(raw);
-      if (!p || !p.name) return null;
-      return p;
-    } catch (e) { return null; }
-  }
-  function saveProfile() {
-    try {
-      localStorage.setItem(LS_KEY, JSON.stringify({
-        name: S.me.name, glyph: S.me.glyph, color: S.me.color, role: S.me.role,
-        room: S.room, mode: S.mode, fbUrl: S.fbUrl, bots: S.botsEnabled
-      }));
-    } catch (e) {}
-  }
-
-  function roomFromUrl() {
-    const m = location.hash.match(/r=([A-Za-z0-9]{2,8})/) || location.search.match(/[?&]r=([A-Za-z0-9]{2,8})/);
-    return m ? m[1].toUpperCase() : null;
-  }
-
-  function spawnMe() {
-    const prof = loadProfile() || {};
-    S.mode = prof.mode || 'relay';
-    S.fbUrl = prof.fbUrl || '';
-    S.botsEnabled = prof.bots !== false;
-    S.room = roomFromUrl() || prof.room || DEFAULT_ROOM;
-    $('roomCode').textContent = S.room;
-
-    const hall = roomOf('hall');
-    S.me = sanitizeMember({
-      id: uid(),
-      name: prof.name || '클로버',
-      glyph: prof.glyph || 'ㅎ',
-      color: prof.color || '#58b7f0',
-      role: prof.role || '비서실 AI · 총괄 보조',
-      x: hall.x + hall.w / 2,
-      y: hall.y + 176,
-      room: 'hall',
-      status: prof.status || 'focus'
-    });
-    S.members.set(S.me.id, S.me);
-    placeChar(S.me);
-    S.nodes.get(S.me.id).classList.add('me');
-    renderMe();
-    $('whereAmI').textContent = '📍 중앙 홀';
-
-    connectTransports();
-    log(S.me, `합동 작전 본부 입장 (코드 ${S.room})`, 'system');
-    sendMe();
-    setTimeout(() => { if (S.me) sendMe(); }, 800);
-    startBots();
-    renderMembers();
-
-    setInterval(() => { if (S.me) sendMe(); }, 12000);
-    setInterval(pruneMembers, 8000);
-    window.addEventListener('beforeunload', () => {
-      broadcast({ t: 'bye', id: S.me.id });
-    });
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && S.me) sendMe();
-    });
-  }
-
-  function pruneMembers() {
-    const now = Date.now();
-    let changed = false;
-    S.members.forEach((m, id) => {
-      if (S.me && id === S.me.id) return;
-      if (m.isBot) return;
-      if (now - (m.lastSeen || 0) > 42000) {
-        S.members.delete(id);
-        removeChar(id);
-        changed = true;
+  function detailRow(kind, item) {
+    var isEditing = editing && editing.kind === kind && editing.id === item.id;
+    if (isEditing) {
+      if (kind === 'schedules') return scheduleRow(item);
+      var fields = '';
+      if (kind === 'memos') {
+        fields = '<textarea class="wide" name="text" maxlength="160" required aria-label="메모">' + esc(item.text) + '</textarea>';
+      } else if (kind === 'watchers') {
+        fields = '<input class="wide" name="title" maxlength="40" value="' + esc(item.title) + '" required aria-label="이름">' +
+          '<input name="interval" maxlength="10" value="' + esc(item.interval) + '" aria-label="주기">' +
+          '<input name="note" maxlength="24" value="' + esc(item.note || '') + '" aria-label="메모">';
+      } else {
+        fields = '<input class="wide" name="title" maxlength="40" value="' + esc(item.title) + '" required aria-label="이름">';
       }
-    });
-    if (changed) renderMembers();
+      return '<form class="row form-row" data-kind="' + kind + '" data-id="' + item.id + '">' +
+        '<div class="form-grid">' + fields + '</div>' +
+        '<div class="mini-acts"><button class="mini-btn" type="button" data-act="cancel">취소</button>' +
+        '<button class="mini-btn primary" type="submit">저장</button></div></form>';
+    }
+    if (kind === 'memos') {
+      return '<div class="row" data-kind="memos" data-id="' + item.id + '">' +
+        '<div class="row-main"><div class="row-title wrap">' + esc(item.text) + '</div>' +
+        '<div class="row-meta">' + esc(dayLabel(item.date)) + '</div></div>' +
+        '<div class="row-acts">' +
+          '<button class="icon-act" type="button" data-act="edit" aria-label="수정">✎</button>' +
+          '<button class="icon-act" type="button" data-act="del" aria-label="삭제">🗑</button>' +
+        '</div></div>';
+    }
+    if (kind === 'watchers') {
+      return '<div class="row" data-kind="watchers" data-id="' + item.id + '">' +
+        '<button class="switch' + (item.active ? ' on' : '') + '" type="button" data-act="toggle" role="switch" aria-checked="' + (!!item.active) + '" aria-label="감시 켜기/끄기"><i></i></button>' +
+        '<div class="row-main"><div class="row-title">' + esc(item.title) + '</div>' +
+        '<div class="row-meta">' + esc(item.interval) + ' 주기' + (item.note ? ' · ' + esc(item.note) : '') + '</div></div>' +
+        '<div class="row-acts">' +
+          '<button class="icon-act" type="button" data-act="edit" aria-label="수정">✎</button>' +
+          '<button class="icon-act" type="button" data-act="del" aria-label="삭제">🗑</button>' +
+        '</div></div>';
+    }
+    return '';
   }
 
-  function bindUI() {
-    const stage = $('stage');
-    stage.addEventListener('click', (e) => {
-      if (e.target.closest('.char')) return;
-      const rect = stage.getBoundingClientRect();
-      const x = ((e.clientX - rect.left) / rect.width) * MAP_W;
-      const y = ((e.clientY - rect.top) / rect.height) * MAP_H;
-      moveMeTo(x, y);
+  function renderDetail() {
+    if (!detailKind) return;
+    document.getElementById('detailTitle').textContent = DETAIL_TITLES[detailKind];
+    document.getElementById('detailForm').innerHTML = detailFormHTML(detailKind);
+    var list = document.getElementById('detailList');
+    var html = '';
+    if (detailKind === 'schedules') {
+      var all = sortedSchedules();
+      html = all.length ? all.map(function (s) { return scheduleRow(s, { dateLabel: true }); }).join('')
+        : '<div class="empty">아직 일정이 없어요.</div>';
+    } else if (detailKind === 'projects') {
+      var ps = live('projects');
+      html = ps.length ? ps.map(projectBlock).join('') : '<div class="empty">진행 중인 프로젝트가 없어요.</div>';
+    } else if (detailKind === 'watchers') {
+      var ws = live('watchers');
+      html = ws.length ? ws.map(function (w) { return detailRow('watchers', w); }).join('')
+        : '<div class="empty">감시 중인 항목이 없어요.</div>';
+    } else {
+      var ms = live('memos').slice().sort(function (a, b) { return (b.date || '').localeCompare(a.date || ''); });
+      html = ms.length ? ms.map(function (m) { return detailRow('memos', m); }).join('')
+        : '<div class="empty">아직 메모가 없어요.</div>';
+    }
+    list.innerHTML = html;
+    document.getElementById('detailFoot').textContent = DETAIL_FOOT[detailKind];
+  }
+
+  function openDetail(kind) {
+    detailKind = kind;
+    editing = null;
+    renderDetail();
+    openModal('detailModal');
+  }
+
+  /* ---------------------------------------------------------------- modals */
+  function openModal(id) {
+    var m = document.getElementById(id);
+    m.classList.add('is-open');
+    m.setAttribute('aria-hidden', 'false');
+  }
+  function closeModal(id) {
+    var m = document.getElementById(id);
+    m.classList.remove('is-open');
+    m.setAttribute('aria-hidden', 'true');
+    if (id === 'detailModal') { detailKind = null; editing = null; }
+  }
+
+  /* ----------------------------------------------------------------- tabs */
+  function switchTab(tab) {
+    document.querySelectorAll('.screen').forEach(function (s) {
+      s.hidden = s.dataset.screen !== tab;
     });
-
-    $('sayForm').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const inp = $('sayInput');
-      say(inp.value);
-      inp.value = '';
+    document.querySelectorAll('.tab').forEach(function (b) {
+      var on = b.dataset.tab === tab;
+      b.classList.toggle('is-active', on);
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
 
-    $('statusRow').addEventListener('click', (e) => {});
+  /* ---------------------------------------------------------------- render */
+  function renderAll() {
+    renderMetrics();
+    renderCards();
+    renderSay();
+    renderSchedule();
+    renderChecks();
+    if (detailKind) renderDetail();
+  }
 
-    $('joinBtn').addEventListener('click', () => {
-      const name = ($('joinName').value || '클로버').trim().slice(0, 12) || '클로버';
-      const glyph = ($('joinGlyph').value || 'ㅎ').trim().slice(0, 1) || 'ㅎ';
-      const room = ($('joinRoom').value || DEFAULT_ROOM).trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || DEFAULT_ROOM;
-      const isRename = $('joinBtn').dataset.rename === '1';
+  /* ------------------------------------------------------------- act events */
+  function handleAct(el) {
+    var act = el.dataset.act;
+    var row = el.closest('[data-kind]');
+    var kind = row && row.dataset.kind;
+    var id = row && row.dataset.id;
 
-      const card = document.querySelector('#joinModal .modal-card');
-      card.classList.add('flash');
+    if (act === 'task') {
+      var pid = el.dataset.pid, tid = el.dataset.tid;
+      touch('projects', pid, function (p) {
+        var t = p.tasks.filter(function (x) { return x.id === tid; })[0];
+        if (t) t.done = !t.done;
+      });
+      return;
+    }
+    if (!kind || !id) return;
 
-      if (isRename) {
-        S.me.name = name; S.me.glyph = glyph; S.me.color = pendingPick.color || S.me.color;
-        const node = S.nodes.get(S.me.id);
-        if (node) {
-          const holder = node.querySelector('.bob');
-          holder.innerHTML = Ranger.rangerSVG({ color: S.me.color, glyph: S.me.glyph, uid: S.me.id, name: S.me.name });
-          node.querySelector('.nametag').innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:${S.me.color};display:inline-block"></span>${esc(S.me.name)}`;
+    if (act === 'tick') {
+      touch(kind, id, function (it) {
+        it.done = !it.done;
+        if (kind === 'checks') it.doneAt = it.done ? todayISO() : '';
+      });
+      return;
+    }
+    if (act === 'toggle') {
+      touch(kind, id, function (it) { it.active = !it.active; });
+      return;
+    }
+    if (act === 'del') {
+      removeItem(kind, id);
+      toast('삭제했어요');
+      return;
+    }
+    if (act === 'edit') {
+      editing = { kind: kind, id: id };
+      renderAll();
+      return;
+    }
+    if (act === 'cancel') {
+      editing = null;
+      renderAll();
+      return;
+    }
+  }
+
+  /* ----------------------------------------------------------- form events */
+  function handleSubmit(form) {
+    var now = Date.now();
+
+    if (form.id === 'scheduleForm') {
+      var f = form.elements;
+      var item = { id: uid('s'), date: f.date.value || todayISO(), time: f.time.value || '09:00', title: f.title.value.trim(), done: false, updatedAt: now };
+      if (!item.title) return true;
+      addItem('schedules', item);
+      form.reset();
+      form.elements.date.value = addDays(todayISO(), 1);
+      toast('일정을 추가했어요');
+      return true;
+    }
+
+    if (form.id === 'checkForm') {
+      var text = form.elements.title.value.trim();
+      if (!text) return true;
+      addItem('checks', { id: uid('c'), text: text, done: false, doneAt: '', updatedAt: now });
+      form.reset();
+      return true;
+    }
+
+    if (form.id === 'detailForm') {
+      var kind = detailKind;
+      var g = form.elements;
+      if (kind === 'schedules') {
+        var ti = (g.title.value || '').trim();
+        if (!ti) return true;
+        addItem('schedules', { id: uid('s'), date: g.date.value || todayISO(), time: g.time.value || '09:00', title: ti, done: false, updatedAt: now });
+      } else if (kind === 'projects') {
+        var pt = (g.title.value || '').trim();
+        if (!pt) return true;
+        addItem('projects', { id: uid('p'), title: pt, tasks: [], updatedAt: now });
+      } else if (kind === 'watchers') {
+        var wt = (g.title.value || '').trim();
+        if (!wt) return true;
+        addItem('watchers', { id: uid('w'), title: wt, interval: (g.interval.value || '6h').trim() || '6h', note: (g.note.value || '').trim(), active: true, updatedAt: now });
+      } else if (kind === 'memos') {
+        var mt = (g.text.value || '').trim();
+        if (!mt) return true;
+        addItem('memos', { id: uid('m'), date: todayISO(), text: mt, updatedAt: now });
+      }
+      form.reset();
+      if (detailKind) renderDetail();
+      toast('추가했어요');
+      return true;
+    }
+
+    if (form.matches('.task-add')) {
+      var pid = form.dataset.pid;
+      var val = (form.elements.text.value || '').trim();
+      if (!val) return true;
+      touch('projects', pid, function (p) {
+        p.tasks.push({ id: uid('t'), text: val, done: false });
+      });
+      return true;
+    }
+
+    if (form.matches('.row.form-row')) {
+      var k = form.dataset.kind, id2 = form.dataset.id;
+      var el = form.elements;
+      touch(k, id2, function (it) {
+        if (k === 'schedules') {
+          it.title = (el.title.value || it.title).trim() || it.title;
+          it.date = el.date.value || it.date;
+          it.time = el.time.value || it.time;
+        } else if (k === 'memos') {
+          it.text = (el.text.value || it.text).trim() || it.text;
+        } else if (k === 'watchers') {
+          it.title = (el.title.value || it.title).trim() || it.title;
+          it.interval = (el.interval.value || it.interval).trim() || it.interval;
+          it.note = (el.note.value || '').trim();
+        } else {
+          it.title = (el.title.value || it.title).trim() || it.title;
         }
-        renderMe(); renderMembers(); saveProfile(); sendMe();
-        closeModal('joinModal');
-        setTimeout(() => card.classList.remove('flash'), 700);
-        toast('캐릭터를 변경했어요');
+      });
+      editing = null;
+      renderAll();
+      toast('저장했어요');
+      return true;
+    }
+    return false;
+  }
+
+  /* ---------------------------------------------------------------- events */
+  function bindEvents() {
+    document.addEventListener('click', function (e) {
+      var actEl = e.target.closest('[data-act]');
+      if (actEl) { handleAct(actEl); return; }
+
+      var tab = e.target.closest('.tab');
+      if (tab) { switchTab(tab.dataset.tab); return; }
+
+      var openBtn = e.target.closest('[data-open]');
+      if (openBtn) { openDetail(openBtn.dataset.open); return; }
+
+      var metric = e.target.closest('.metric');
+      if (metric) {
+        var k = metric.dataset.k;
+        if (k === 'mod') openDetail('watchers');
+        else if (k === 'done') switchTab('check');
+        else if (k === 'run') switchTab('schedule');
+        else openDetail('memos');
         return;
       }
-
-      $('roomCode').textContent = room;
-      const roomChanged = room !== S.room;
-      S.room = room;
-      S.me.name = name; S.me.glyph = glyph; S.me.color = pendingPick.color || S.me.color;
-      saveProfile();
-      if (roomChanged) {
-        history.replaceState(null, '', '#r=' + room);
-        connectTransports();
-      }
-      const node = S.nodes.get(S.me.id);
-      if (node) {
-        node.querySelector('.bob').innerHTML = Ranger.rangerSVG({ color: S.me.color, glyph: S.me.glyph, uid: S.me.id, name: S.me.name });
-        node.querySelector('.nametag').innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:${S.me.color};display:inline-block"></span>${esc(S.me.name)}`;
-      }
-      renderMe(); renderMembers();
-      setTimeout(() => {
-        card.classList.remove('flash');
-        closeModal('joinModal');
-      }, 520);
-      log(S.me, `합동 작전 본부 입장 (코드 ${S.room})`, 'system');
-      sendMe();
     });
 
-    $('renameBtn').addEventListener('click', () => openJoin(true));
+    document.addEventListener('submit', function (e) {
+      if (handleSubmit(e.target)) e.preventDefault();
+    });
 
-    $('settingsBtn').addEventListener('click', () => {
-      const radios = document.querySelectorAll('input[name="syncMode"]');
-      radios.forEach((r) => { r.checked = r.value === S.mode; });
-      $('fbUrl').value = S.fbUrl || '';
-      $('botsToggle').checked = S.botsEnabled;
-      $('fbField').style.display = S.mode === 'firebase' ? 'block' : 'none';
+    document.getElementById('sayBubble').addEventListener('click', function () {
+      sayIndex++;
+      renderSay();
+    });
+
+    document.getElementById('liveBadge').addEventListener('click', function () {
+      var room = document.getElementById('roomInput');
+      room.value = settings.room;
+      document.querySelectorAll('#modeSeg button').forEach(function (b) {
+        b.classList.toggle('is-on', b.dataset.mode === settings.mode);
+      });
+      setSyncState(syncState);
       openModal('settingsModal');
     });
-    document.querySelectorAll('input[name="syncMode"]').forEach((r) => {
-      r.addEventListener('change', () => {
-        $('fbField').style.display = r.value === 'firebase' ? 'block' : 'none';
+
+    document.getElementById('clearDoneChecks').addEventListener('click', function () {
+      live('checks').forEach(function (c) { if (c.done) removeItem('checks', c.id); });
+      toast('완료한 항목을 지웠어요');
+    });
+
+    document.querySelectorAll('#modeSeg button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        document.querySelectorAll('#modeSeg button').forEach(function (x) { x.classList.remove('is-on'); });
+        b.classList.add('is-on');
       });
     });
-    $('settingsCancel').addEventListener('click', () => closeModal('settingsModal'));
-    $('settingsSave').addEventListener('click', () => {
-      const sel = document.querySelector('input[name="syncMode"]:checked');
-      const nextMode = sel ? sel.value : S.mode;
-      const nextUrl = $('fbUrl').value.trim();
-      const nextBots = $('botsToggle').checked;
-      const modeChanged = nextMode !== S.mode || (nextMode === 'firebase' && nextUrl !== S.fbUrl);
-      S.mode = nextMode; S.fbUrl = nextUrl; S.botsEnabled = nextBots;
-      saveProfile();
-      if (modeChanged) connectTransports();
-      if (nextBots) startBots(); else stopBots();
+
+    document.getElementById('settingsSave').addEventListener('click', function () {
+      var room = (document.getElementById('roomInput').value || '0501').trim().replace(/[^A-Za-z0-9_-]/g, '') || '0501';
+      var modeBtn = document.querySelector('#modeSeg button.is-on');
+      var mode = modeBtn ? modeBtn.dataset.mode : 'relay';
+      var changed = room !== settings.room || mode !== settings.mode;
+      settings = { room: room, mode: mode };
+      saveSettings();
       closeModal('settingsModal');
-      toast('설정을 적용했어요 · ' + connLabel());
+      if (changed) {
+        connectSync();
+        toast('동기화 설정을 적용했어요 · 코드 ' + room);
+      } else {
+        toast('설정을 확인했어요');
+      }
     });
 
-    const invite = async () => {
-      const url = location.origin + location.pathname + '#r=' + S.room;
-      try {
-        await navigator.clipboard.writeText(url);
-        toast('초대 링크를 복사했어요 · 코드 ' + S.room);
-      } catch (e) {
-        toast(url);
-      }
-    };
-    $('inviteBtn').addEventListener('click', invite);
-    $('roomChip').addEventListener('click', invite);
+    document.getElementById('copyLink').addEventListener('click', function () {
+      var link = location.origin + location.pathname + '#r=' + settings.room;
+      var done = function () { toast('초대 링크를 복사했어요'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(done, function () { toast(link); });
+      } else { toast(link); }
+    })
 
-    document.querySelectorAll('.modal').forEach((m) => {
-      m.addEventListener('click', (e) => {
-        if (e.target === m && m.id === 'settingsModal') closeModal('settingsModal');
-      });
+    document.getElementById('resetData').addEventListener('click', function () {
+      if (!window.confirm('이 기기에 저장된 일정·체크를 모두 지울까요? (다른 기기 데이터는 그대로)')) return;
+      try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(SETTINGS_KEY); } catch (e) {}
+      location.reload();
+    });
+
+    document.getElementById('detailClose').addEventListener('click', function () { closeModal('detailModal'); });
+    document.getElementById('settingsClose').addEventListener('click', function () { closeModal('settingsModal'); });
+
+    ['detailModal', 'settingsModal'].forEach(function (id) {
+      var m = document.getElementById(id);
+      m.addEventListener('click', function (e) { if (e.target === m) closeModal(id); });
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        closeModal('detailModal');
+        closeModal('settingsModal');
+      }
+    });
+
+    window.addEventListener('hashchange', function () {
+      var h = (location.hash || '').match(/r=([A-Za-z0-9_-]{1,8})/);
+      if (h && h[1] !== settings.room) {
+        settings.room = h[1];
+        saveSettings();
+        connectSync();
+      }
     });
   }
 
+  /* ------------------------------------------------------------------ boot */
   function boot() {
-    $('mapSvg').innerHTML = buildMap();
-    bindUI();
-    spawnMe();
-    // 첫 방문이면 입장 모달
-    if (!loadProfile()) {
-      setTimeout(() => openJoin(false), 260);
-    }
+    settings = loadSettings();
+    state = loadState();
+    saveLocal();
+
+    var now = new Date();
+    document.getElementById('liveDate').textContent = pad(now.getMonth() + 1) + '.' + pad(now.getDate());
+
+    var dateInput = document.getElementById('schDate');
+    if (dateInput) dateInput.value = addDays(todayISO(), 1);
+
+    renderAll();
+    bindEvents();
+    connectSync();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

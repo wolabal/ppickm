@@ -3,170 +3,144 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-<title>피클 합동 비서실 · 합동 작전 본부</title>
-<meta name="description" content="피클들의 2D 오피스맵 합동 비서실. 전대물 레인저 캐릭터가 작전실·개발실·회의실·자료실·라운지를 오가며 실시간으로 함께 일합니다." />
-<meta name="theme-color" content="#060a13" />
-<meta property="og:title" content="피클 합동 비서실 · 합동 작전 본부" />
-<meta property="og:description" content="전대물 레인저 피클들과 함께 쓰는 실시간 2D 오피스맵 비서실" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%230b1424'/%3E%3Cpath d='M22 44c0-12 10-20 28-20s28 8 28 20c0 10-6 14-12 14v18c0 4-4 6-16 6s-16-2-16-6V58c-6 0-12-4-12-14z' fill='%2358b7f0'/%3E%3Ccircle cx='38' cy='46' r='5' fill='%23fff'/%3E%3Ccircle cx='62' cy='46' r='5' fill='%23fff'/%3E%3C/svg%3E" />
+<title>Clover Office · 클로버의 하루</title>
+<meta name="description" content="클로버와 함께 쓰는 오늘의 사무실. 일정·프로젝트·자동 감시·회고를 한 화면에서 보고, 같은 코드로 실시간 공유합니다." />
+<meta name="theme-color" content="#FBF6EC" />
+<meta property="og:title" content="Clover Office" />
+<meta property="og:description" content="클로버와 함께 쓰는 오늘의 사무실 — 일정·프로젝트·자동 감시·회고" />
+<meta property="og:image" content="assets/hero-clover.jpg" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='26' fill='%235FA8E0'/%3E%3Crect x='35' y='25' width='30' height='9' rx='4.5' fill='%23fff'/%3E%3Crect x='27' y='42' width='46' height='9' rx='4.5' fill='%23fff'/%3E%3Ccircle cx='50' cy='69' r='10' fill='none' stroke='%23fff' stroke-width='9'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.css" />
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<div class="bg-grid" aria-hidden="true"></div>
 
-<header class="topbar">
-  <div class="brand">
-    <div class="logo" aria-hidden="true">
-      <svg viewBox="0 0 48 48"><path d="M24 4l4 8 9-2-5 8 7 6-9 2-2 9-4-8-9 2 5-8-7-6 9-2z" fill="#ffce5c" opacity=".9"/></svg>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">ㅎ</span>
+      <h1>Clover Office</h1>
     </div>
-    <div class="brand-text">
-      <h1>피클 합동 비서실</h1>
-      <p>JOINT AIDE HQ · 합동 작전 본부</p>
-    </div>
-  </div>
-
-  <div class="topbar-right">
-    <button class="chip room-chip" id="roomChip" title="방 코드 (누르면 초대 링크 복사)">
-      <span class="chip-label">작전 코드</span><b id="roomCode">0501</b>
+    <button class="live-badge" id="liveBadge" type="button" data-sync="connecting" title="실시간 연결 상태 · 눌러서 동기화 코드 확인">
+      <span class="live-dot" aria-hidden="true"></span>
+      <span class="live-text">LIVE · <span id="liveDate">11.30</span></span>
     </button>
-    <span class="conn" id="connBadge"><i></i><span id="connText">연결 중…</span></span>
-    <button class="icon-btn" id="inviteBtn" title="초대 링크 복사" aria-label="초대 링크 복사">
-      <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 007 0l2-2a5 5 0 00-7-7l-1 1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M14 11a5 5 0 00-7 0l-2 2a5 5 0 007 7l1-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-    </button>
-    <button class="icon-btn" id="settingsBtn" title="설정" aria-label="설정">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-    </button>
-  </div>
-</header>
+  </header>
 
-<main class="layout">
-  <section class="stage-col">
-    <div class="stage-shell">
-      <div class="stage-scroll" id="stageScroll">
-        <div class="stage" id="stage">
-          <svg id="mapSvg" viewBox="0 0 1400 900" preserveAspectRatio="xMidYMid meet" aria-label="피클 합동 비서실 오피스맵"></svg>
-          <div class="chars" id="chars"></div>
-        </div>
-      </div>
-      <div class="stage-caption">
-        <span id="whereAmI">📍 중앙 홀</span>
-        <span class="dot-sep">·</span>
-        <span class="hint">맵을 눌러 이동, 캐릭터를 눌러 상태 확인</span>
-        <span class="hint-mobile">↔ 지도를 옆으로 넘겨 보세요</span>
-      </div>
-    </div>
+  <!-- 홈 -->
+  <main class="screen" data-screen="home">
+    <section class="hero">
+      <img class="hero-img" src="assets/hero-clover.jpg" srcset="assets/hero-clover-sm.jpg 900w, assets/hero-clover.jpg 1536w" sizes="(max-width: 640px) 100vw, 920px" alt="따뜻한 햇살이 드는 나무 책상에서 모니터 앞에 앉은 하늘색 ㅎ 캐릭터 클로버" />
+      <button class="say" id="sayBubble" type="button" aria-label="클로버의 한마디 바꾸기">
+        <span class="say-head"><span class="say-icon" aria-hidden="true">ㅎ</span><span class="say-name">클로버</span></span>
+        <span class="say-text" id="sayText">오늘도 하나씩, 같이 해보자!</span>
+      </button>
+      <span class="hero-tip">말풍선을 누르면 한마디</span>
+    </section>
 
-    <section class="panel say-panel">
-      <div class="me-head">
-        <div class="me-avatar" id="meAvatar"></div>
-        <div class="me-meta">
-          <div class="me-name"><b id="meName">클로버</b><span id="meRole" class="me-role">비서실 AI · 총괄 보조</span></div>
-          <div class="me-sub" id="meSub">집중 작업 중</div>
-        </div>
-        <button class="btn tiny ghost" id="renameBtn">캐릭터 변경</button>
-      </div>
-      <div class="status-row" id="statusRow"></div>
-      <form class="say-form" id="sayForm" autocomplete="off">
-        <input id="sayInput" maxlength="70" placeholder="말풍선으로 한마디…" aria-label="말풍선 내용" />
-        <button class="btn primary" type="submit">보내기</button>
+    <section class="metrics" id="metrics" aria-label="오늘 요약"></section>
+
+    <section class="cards" id="cards" aria-label="요약 카드"></section>
+  </main>
+
+  <!-- 일정 -->
+  <main class="screen" data-screen="schedule" hidden>
+    <section class="panel panel-pink">
+      <header class="panel-head">
+        <h2>📅 일정</h2>
+        <span class="panel-badge" id="scheduleBadge">예약 0</span>
+      </header>
+      <form class="add-form" id="scheduleForm" autocomplete="off">
+        <input class="wide" type="text" id="schTitle" name="title" maxlength="40" placeholder="일정 이름 (예: 수원페이)" required />
+        <input type="date" id="schDate" name="date" required aria-label="날짜" />
+        <input type="time" id="schTime" name="time" required aria-label="시간" />
+        <button class="add-btn" type="submit">일정 추가</button>
       </form>
+      <div class="list" id="scheduleList"></div>
     </section>
-  </section>
+  </main>
 
-  <aside class="side">
-    <section class="panel">
-      <div class="panel-head">
-        <h2>참여자 <span class="count" id="memberCount">0</span></h2>
-        <span class="panel-note" id="botNote">데모 피클 포함</span>
-      </div>
-      <ul class="member-list" id="memberList"></ul>
+  <!-- 체크 -->
+  <main class="screen" data-screen="check" hidden>
+    <section class="panel panel-green">
+      <header class="panel-head">
+        <h2>✅ 체크</h2>
+        <span class="panel-badge" id="checkBadge">0/0</span>
+      </header>
+      <div class="progress" aria-hidden="true"><i id="checkProgress"></i></div>
+      <form class="add-form single" id="checkForm" autocomplete="off">
+        <input type="text" id="checkTitle" name="title" maxlength="40" placeholder="체크할 일 (예: 피아노 결제 카드 확인)" required />
+        <button class="add-btn" type="submit">추가</button>
+      </form>
+      <div class="list" id="checkList"></div>
+      <button class="ghost-btn" id="clearDoneChecks" type="button">완료한 항목 지우기</button>
     </section>
+  </main>
 
-    <section class="panel log-panel">
-      <div class="panel-head">
-        <h2>활동 로그</h2>
-        <span class="live"><i></i>LIVE</span>
-      </div>
-      <ul class="log-list" id="logList"></ul>
-    </section>
-  </aside>
-</main>
+  <nav class="tabbar" id="tabbar" aria-label="화면 전환">
+    <button class="tab is-active" type="button" data-tab="home" aria-current="page"><span class="tab-ico" aria-hidden="true">🏠</span><span>홈</span></button>
+    <button class="tab" type="button" data-tab="schedule"><span class="tab-ico" aria-hidden="true">📅</span><span>일정</span></button>
+    <button class="tab" type="button" data-tab="check"><span class="tab-ico" aria-hidden="true">✅</span><span>체크</span></button>
+  </nav>
+</div>
 
-<!-- 입장(변신) 모달 -->
-<div class="modal" id="joinModal" aria-hidden="true">
-  <div class="modal-card henshin">
-    <div class="modal-top">
-      <span class="tag">HENSHIN</span>
-      <h2>합동 작전 본부 입장</h2>
-      <p class="modal-sub">이름 · 자음 · 컬러를 정하면 레인저 슈트가 완성됩니다.</p>
-    </div>
-
-    <label class="field">
-      <span>이름</span>
-      <input id="joinName" maxlength="12" value="클로버" placeholder="예: 클로버" />
-    </label>
-
-    <label class="field">
-      <span>자음</span>
-      <input id="joinGlyph" maxlength="1" value="ㅎ" placeholder="ㅎ" />
-    </label>
-
-    <div class="field">
-      <span>컬러</span>
-      <div class="swatches" id="joinSwatches"></div>
-    </div>
-
-    <label class="field">
-      <span>작전 코드 (같은 코드면 같은 방)</span>
-      <input id="joinRoom" maxlength="8" value="0501" placeholder="0501" />
-    </label>
-
-    <div class="modal-actions">
-      <button class="btn primary big" id="joinBtn">⚡ 변신하고 입장</button>
-    </div>
-    <p class="modal-foot">같은 작전 코드로 입장한 피클들과 실시간으로 함께 움직입니다.</p>
+<!-- 카드 상세 -->
+<div class="modal" id="detailModal" aria-hidden="true">
+  <div class="modal-card sheet" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+    <div class="sheet-grab" aria-hidden="true"></div>
+    <header class="sheet-head">
+      <h2 id="detailTitle">일정</h2>
+      <button class="close" id="detailClose" type="button" aria-label="닫기">✕</button>
+    </header>
+    <form class="add-form" id="detailForm" autocomplete="off"></form>
+    <div class="list" id="detailList"></div>
+    <p class="sheet-foot" id="detailFoot"></p>
   </div>
 </div>
 
-<!-- 설정 모달 -->
+<!-- 설정 -->
 <div class="modal" id="settingsModal" aria-hidden="true">
-  <div class="modal-card">
-    <div class="modal-top">
-      <span class="tag">SYSTEM</span>
-      <h2>본부 설정</h2>
-      <p class="modal-sub">실시간 동기화 방식과 데모 피클을 바꿉니다.</p>
-    </div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="sheet-grab" aria-hidden="true"></div>
+    <header class="sheet-head">
+      <h2 id="settingsTitle">연결 설정</h2>
+      <button class="close" id="settingsClose" type="button" aria-label="닫기">✕</button>
+    </header>
+
+    <label class="field">
+      <span>동기화 코드</span>
+      <input id="roomInput" type="text" maxlength="8" value="0501" inputmode="numeric" />
+      <small>같은 코드를 쓰는 기기·사람과 일정·체크가 실시간으로 함께 바뀝니다. 기본값은 <code>0501</code>.</small>
+    </label>
 
     <div class="field">
       <span>동기화 방식</span>
-      <div class="radio-list" id="syncModes">
-        <label class="radio"><input type="radio" name="syncMode" value="relay" /><i></i>
-          <span><b>공개 릴레이 (추천)</b><small>작전 코드만 알면 다른 기기·다른 사람과 실시간 공유. 무료 공개 MQTT 브로커를 거칩니다.</small></span></label>
-        <label class="radio"><input type="radio" name="syncMode" value="local" /><i></i>
-          <span><b>이 브라우저 탭끼리만</b><small>외부 연결 없음. 같은 브라우저의 여러 탭에서만 동기화.</small></span></label>
-        <label class="radio"><input type="radio" name="syncMode" value="firebase" /><i></i>
-          <span><b>내 Firebase Realtime DB</b><small>직접 만든 무료 DB에 저장. 아래 주소를 넣으면 됩니다.</small></span></label>
+      <div class="seg" id="modeSeg">
+        <button type="button" data-mode="relay" class="is-on">공개 릴레이</button>
+        <button type="button" data-mode="local">이 탭만</button>
       </div>
+      <small>공개 릴레이는 무료 공개 MQTT 브로커를 거칩니다. 민감한 내용은 넣지 마세요.</small>
     </div>
 
-    <label class="field" id="fbField">
-      <span>Firebase Realtime Database URL</span>
-      <input id="fbUrl" placeholder="https://my-hq-default-rtdb.firebaseio.com" />
-      <small class="hint-text">console.firebase.google.com → Realtime Database 생성 → 규칙을 <code>{"rules":{".read":true,".write":true}}</code> 로 두면 연결됩니다. (데모용 공개 규칙은 아무나 읽을 수 있으니 주의)</small>
-    </label>
-
-    <label class="check"><input type="checkbox" id="botsToggle" checked /><span>데모 피클(레드·옐로우·핑크·그린) 함께 두기</span></label>
+    <p class="sync-status" id="syncStatus">연결 중…</p>
 
     <div class="modal-actions">
-      <button class="btn ghost" id="settingsCancel">닫기</button>
-      <button class="btn primary" id="settingsSave">적용</button>
+      <button class="ghost-btn" id="copyLink" type="button">초대 링크 복사</button>
+      <button class="primary-btn" id="settingsSave" type="button">적용</button>
+    </div>
+
+    <div class="modal-links">
+      <a href="legacy/">이전 오피스맵 보기</a>
+      <span aria-hidden="true">·</span>
+      <button class="linklike" id="resetData" type="button">이 기기 데이터 초기화</button>
     </div>
   </div>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="characters.js"></script>
+<script>window.__errors=[];addEventListener('error',function(e){window.__errors.push(String(e.message))});addEventListener('unhandledrejection',function(e){window.__errors.push('rejection: '+String(e.reason))});</script>
 <script src="sync.js"></script>
 <script src="app.js"></script>
 </body>

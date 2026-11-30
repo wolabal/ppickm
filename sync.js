@@ -164,7 +164,7 @@
     constructor(opts) {
       this.mode = 'relay';
       this.room = opts.room;
-      this.topic = TOPIC_ROOT + '/' + opts.room;
+      this.topic = (opts.topicRoot || TOPIC_ROOT) + '/' + opts.room;
       this.onMessage = opts.onMessage;
       this.onStatus = opts.onStatus || function () {};
       this.idx = 0;
