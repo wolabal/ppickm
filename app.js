@@ -325,7 +325,7 @@
         var d = p.tasks.filter(function (x) { return x.done; }).length;
         lines.push('<div class="card-line"><span class="t">' + d + '/' + p.tasks.length + '</span><span class="x">' + esc(p.title) + '</span></div>');
         p.tasks.filter(function (x) { return !x.done; }).slice(0, 2).forEach(function (x) {
-          lines.push('<div class="card-line"><span class="t">·</span><span class="x">' + esc(x.text) + '</span></div>');
+          lines.push('<div class="card-line sub"><span class="x">' + esc(x.text) + '</span></div>');
         });
       });
       if (!ps.length) lines.push('<div class="card-empty">진행 중인 프로젝트를 추가해 보세요.</div>');

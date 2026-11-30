@@ -12,7 +12,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='26' fill='%235FA8E0'/%3E%3Crect x='35' y='25' width='30' height='9' rx='4.5' fill='%23fff'/%3E%3Crect x='27' y='42' width='46' height='9' rx='4.5' fill='%23fff'/%3E%3Ccircle cx='50' cy='69' r='10' fill='none' stroke='%23fff' stroke-width='9'/%3E%3C/svg%3E" />
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.css" />
-<link rel="stylesheet" href="style.css?v=20261130a" />
+<link rel="stylesheet" href="style.css?v=20261130b" />
 </head>
 <body>
 
@@ -54,7 +54,7 @@
       <form class="add-form" id="scheduleForm" autocomplete="off">
         <input class="wide" type="text" id="schTitle" name="title" maxlength="40" placeholder="일정 이름 (예: 수원페이)" required />
         <input type="date" id="schDate" name="date" required aria-label="날짜" />
-        <input type="time" id="schTime" name="time" required aria-label="시간" />
+        <input type="time" id="schTime" name="time" value="09:00" required aria-label="시간" />
         <button class="add-btn" type="submit">일정 추가</button>
       </form>
       <div class="list" id="scheduleList"></div>
@@ -141,7 +141,7 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>window.__errors=[];addEventListener('error',function(e){window.__errors.push(String(e.message))});addEventListener('unhandledrejection',function(e){window.__errors.push('rejection: '+String(e.reason))});</script>
-<script src="sync.js?v=20261130a"></script>
-<script src="app.js?v=20261130a"></script>
+<script src="sync.js?v=20261130b"></script>
+<script src="app.js?v=20261130b"></script>
 </body>
 </html>
