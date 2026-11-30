@@ -197,7 +197,7 @@ h1,h2,p{margin:0}
 .card.is-amber .card-badge{color:var(--amber)}
 
 .card-body{
-  flex:1;min-height:92px;
+  flex:1;min-height:76px;
   display:flex;flex-direction:column;gap:7px;
   padding:10px 11px;border-radius:14px;
   background:rgba(255,255,255,.58);
@@ -479,6 +479,7 @@ h1,h2,p{margin:0}
 
 /* -------------------------------------------------------------- responsive */
 @media (min-width:640px){
+  body{padding-bottom:24px}
   .app{padding:24px 24px 0}
   .hero{aspect-ratio:2.25/1;border-radius:28px}
   .brand h1{font-size:25px}
@@ -495,10 +496,10 @@ h1,h2,p{margin:0}
   .card-line{font-size:13px}
   .modal{align-items:center;padding:24px}
   .modal-card{border-radius:26px;max-height:84vh;padding-bottom:22px}
-  .tabbar{width:min(560px,calc(100% - 48px))}
+  .tabbar{position:static;left:auto;transform:none;margin:20px auto 8px;width:min(560px,100%);box-shadow:0 10px 24px rgba(140,115,75,.16)}
 }
 @media (min-width:900px){
-  .tabbar{width:min(620px,calc(100% - 48px))}
+  .tabbar{width:min(620px,100%)}
 }
 
 @media (prefers-reduced-motion:reduce){
