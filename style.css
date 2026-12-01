@@ -479,6 +479,8 @@ h1,h2,p{margin:0}
 
 /* ---------------------------------------------------------------- auth gate */
 body:not([data-auth="ready"]) .app{display:none}
+body:not([data-auth="ready"]) .modal{display:none}
+body:not([data-auth="ready"]) .toast{display:none}
 .gate{
   position:fixed;inset:0;z-index:90;
   display:flex;align-items:center;justify-content:center;
