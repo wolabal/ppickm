@@ -1,15 +1,14 @@
 /* ==========================================================================
    Clover Office — app.js
    cream/pastel dashboard · 일정 / 프로젝트 / 자동 감시 / 회고 · 체크
-   localStorage 저장 + 공개 MQTT 릴레이(동기화 코드) 실시간 공유
+   Google 로그인(마스터 계정 전용) + Firebase Realtime Database 실시간 동기화
+   로그인 전에는 대시보드를 그리지 않습니다.
    ========================================================================== */
 (function () {
   'use strict';
 
   /* ------------------------------------------------------------- constants */
   var STORE_KEY = 'clover-office:v1';
-  var SETTINGS_KEY = 'clover-office:v1:settings';
-  var CLIENT = 'co' + Math.random().toString(36).slice(2, 9);
   var KINDS = ['schedules', 'projects', 'watchers', 'memos', 'checks'];
   var WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -45,8 +44,8 @@
 
   /* ---------------------------------------------------------------- state */
   var state = null;
-  var settings = null;
-  var bus = null;
+  var bound = false;
+  var remoteSeen = false;
   var syncState = 'connecting';
   var sayIndex = 0;
   var editing = null;
@@ -126,19 +125,6 @@
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
   }
 
-  function loadSettings() {
-    var s = null;
-    try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null'); } catch (e) {}
-    var room = (s && s.room) || '0501';
-    var mode = (s && s.mode) || 'relay';
-    var h = (location.hash || '').match(/r=([A-Za-z0-9_-]{1,8})/);
-    if (h) room = h[1];
-    return { room: room, mode: mode };
-  }
-  function saveSettings() {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
-  }
-
   /* --------------------------------------------------------------- helpers */
   function live(kind) {
     var out = [];
@@ -207,19 +193,14 @@
 
   /* ----------------------------------------------------------------- sync */
   function publishItems(kind, ids) {
-    if (!bus) return;
-    var d = {};
-    var any = false;
+    if (!window.CLOUD) return;
     ids.forEach(function (id) {
-      if (state[kind] && state[kind][id]) { d[id] = state[kind][id]; any = true; }
+      if (state[kind] && state[kind][id]) window.CLOUD.push(kind, id, state[kind][id]);
     });
-    if (any) bus.send({ t: 's', f: CLIENT, k: kind, d: d });
   }
   function publishAll() {
-    if (!bus) return;
-    KINDS.forEach(function (k) {
-      bus.send({ t: 's', f: CLIENT, k: k, d: state[k] });
-    });
+    if (!window.CLOUD) return;
+    window.CLOUD.pushAll(state);
   }
 
   function mergeOne(kind, item) {
@@ -231,53 +212,52 @@
     }
     return false;
   }
-  function onMessage(m) {
-    if (!m || m.f === CLIENT) return;
-    if (m.t === 'q') { publishAll(); return; }
-    if (m.t !== 's') return;
+
+  /* Firebase에서 내려온 전체 스냅샷({ kind: { id: item } })을 합칩니다 */
+  function onRemote(remote) {
+    if (!state) return;
     var changed = false;
-    if (m.all) {
-      KINDS.forEach(function (k) {
-        var d = m.all[k] || {};
-        Object.keys(d).forEach(function (id) { if (mergeOne(k, d[id])) changed = true; });
+    KINDS.forEach(function (k) {
+      var d = (remote && remote[k]) || {};
+      Object.keys(d).forEach(function (id) {
+        var it = d[id];
+        if (!it || typeof it !== 'object') return;
+        it.id = it.id || id;
+        if (mergeOne(k, it)) changed = true;
       });
-    } else if (m.k && m.d && state[m.k]) {
-      Object.keys(m.d).forEach(function (id) { if (mergeOne(m.k, m.d[id])) changed = true; });
+    });
+    if (changed) {
+      saveLocal();
+      renderAll();
     }
-    if (changed) { saveLocal(); renderAll(); }
+    /* 첫 스냅샷 뒤에만: 이 기기에만 있던 항목을 올려줍니다 */
+    if (!remoteSeen) {
+      remoteSeen = true;
+      var patch = {};
+      var has = false;
+      KINDS.forEach(function (k) {
+        Object.keys(state[k] || {}).forEach(function (id) {
+          var it = state[k][id];
+          var r = (remote && remote[k] && remote[k][id]) || null;
+          if (!r || (it.updatedAt || 0) > (r.updatedAt || 0)) { patch[id] = 1; has = true; }
+        });
+      });
+      if (has) publishAll();
+    }
   }
 
   function setSyncState(st) {
     syncState = st;
     var badge = document.getElementById('liveBadge');
-    badge.dataset.sync = st;
+    if (badge) badge.dataset.sync = st;
     var el = document.getElementById('syncStatus');
     if (el) {
       el.dataset.sync = st;
       el.textContent =
-        st === 'on' ? '실시간 연결됨 · 코드 ' + settings.room :
-        st === 'off' ? '연결이 끊겼어요. 다시 연결을 시도합니다.' :
-        '연결 중… (코드 ' + settings.room + ')';
+        st === 'on' ? '실시간 연결됨 · 로그인한 기기끼리 함께 바뀝니다' :
+        st === 'off' ? '연결이 끊겼어요. 잠시 뒤 다시 시도합니다.' :
+        '연결 중…';
     }
-  }
-
-  function connectSync() {
-    if (bus) { try { bus.close(); } catch (e) {} bus = null; }
-    setSyncState('connecting');
-    if (typeof window.SYNC === 'undefined') { setSyncState('off'); return; }
-    bus = window.SYNC.create(settings.mode, {
-      room: settings.room,
-      topicRoot: 'clover-office/v1',
-      onStatus: function (st) {
-        setSyncState(st);
-        if (st === 'on') {
-          bus.send({ t: 'q', f: CLIENT });
-          setTimeout(publishAll, 500);
-        }
-      },
-      onMessage: onMessage
-    });
-    bus.connect();
   }
 
   /* -------------------------------------------------------------- metrics */
@@ -488,7 +468,7 @@
     watchers: '🔍 자동 감시', memos: '📝 회고 · 메모'
   };
   var DETAIL_FOOT = {
-    schedules: '일정은 이 기기에 저장되고, 같은 동기화 코드를 쓰는 기기와 실시간으로 함께 바뀝니다.',
+    schedules: '일정은 마스터님의 Firebase에 저장되고, 로그인한 기기에서 실시간으로 함께 바뀝니다.',
     projects: '프로젝트 작업을 눌러 완료 표시할 수 있어요. 진행률이 카드와 요약에 바로 반영됩니다.',
     watchers: '감시 항목은 기록용이에요. 실제 확인은 클로버의 예약 작업이 맡고, 여기서 결과를 함께 봅니다.',
     memos: '짧아도 괜찮아요. 오늘의 한 줄이 쌓이면 회고가 됩니다.'
@@ -810,11 +790,7 @@
     });
 
     document.getElementById('liveBadge').addEventListener('click', function () {
-      var room = document.getElementById('roomInput');
-      room.value = settings.room;
-      document.querySelectorAll('#modeSeg button').forEach(function (b) {
-        b.classList.toggle('is-on', b.dataset.mode === settings.mode);
-      });
+      renderAccount();
       setSyncState(syncState);
       openModal('settingsModal');
     });
@@ -824,40 +800,14 @@
       toast('완료한 항목을 지웠어요');
     });
 
-    document.querySelectorAll('#modeSeg button').forEach(function (b) {
-      b.addEventListener('click', function () {
-        document.querySelectorAll('#modeSeg button').forEach(function (x) { x.classList.remove('is-on'); });
-        b.classList.add('is-on');
-      });
-    });
-
-    document.getElementById('settingsSave').addEventListener('click', function () {
-      var room = (document.getElementById('roomInput').value || '0501').trim().replace(/[^A-Za-z0-9_-]/g, '') || '0501';
-      var modeBtn = document.querySelector('#modeSeg button.is-on');
-      var mode = modeBtn ? modeBtn.dataset.mode : 'relay';
-      var changed = room !== settings.room || mode !== settings.mode;
-      settings = { room: room, mode: mode };
-      saveSettings();
+    document.getElementById('signOutBtn').addEventListener('click', function () {
       closeModal('settingsModal');
-      if (changed) {
-        connectSync();
-        toast('동기화 설정을 적용했어요 · 코드 ' + room);
-      } else {
-        toast('설정을 확인했어요');
-      }
+      if (window.CLOUD) window.CLOUD.signOut();
     });
-
-    document.getElementById('copyLink').addEventListener('click', function () {
-      var link = location.origin + location.pathname + '#r=' + settings.room;
-      var done = function () { toast('초대 링크를 복사했어요'); };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(link).then(done, function () { toast(link); });
-      } else { toast(link); }
-    })
 
     document.getElementById('resetData').addEventListener('click', function () {
-      if (!window.confirm('이 기기에 저장된 일정·체크를 모두 지울까요? (다른 기기 데이터는 그대로)')) return;
-      try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(SETTINGS_KEY); } catch (e) {}
+      if (!window.confirm('이 기기에 저장된 일정·체크를 모두 지울까요? (서버에 올라간 데이터는 그대로)')) return;
+      try { localStorage.removeItem(STORE_KEY); } catch (e) {}
       location.reload();
     });
 
@@ -875,32 +825,135 @@
         closeModal('settingsModal');
       }
     });
+  }
 
-    window.addEventListener('hashchange', function () {
-      var h = (location.hash || '').match(/r=([A-Za-z0-9_-]{1,8})/);
-      if (h && h[1] !== settings.room) {
-        settings.room = h[1];
-        saveSettings();
-        connectSync();
+  /* ------------------------------------------------------------- auth gate */
+  var currentUser = null;
+
+  var AUTH_MESSAGES = {
+    'auth/popup-closed-by-user': '로그인 창을 닫았어요. 다시 시도해 주세요.',
+    'auth/cancelled-popup-request': '',
+    'auth/network-request-failed': '네트워크에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.',
+    'auth/unauthorized-domain': '이 도메인이 Firebase 승인 도메인에 없어요.',
+    'auth/operation-not-allowed': 'Google 로그인이 Firebase에서 꺼져 있어요.',
+    'auth/internal-error': '로그인 중 오류가 났어요. 다시 시도해 주세요.'
+  };
+
+  function setGate(stage, note) {
+    document.body.dataset.auth = stage;
+    var n = document.getElementById('gateNote');
+    if (n) n.textContent = note || '';
+    var b = document.getElementById('googleSignIn');
+    if (b) b.disabled = (stage === 'loading' || stage === 'signing');
+  }
+
+  function accountInitial(user) {
+    var s = (user && (user.displayName || user.email)) || 'ㅎ';
+    return s.trim().charAt(0).toUpperCase();
+  }
+
+  function renderAccount() {
+    var nameEl = document.getElementById('accountName');
+    var mailEl = document.getElementById('accountMail');
+    if (!nameEl || !mailEl) return;
+    var av = document.getElementById('accountAvatar');
+    if (!currentUser) {
+      nameEl.textContent = '로그인하지 않음';
+      mailEl.textContent = '—';
+      return;
+    }
+    nameEl.textContent = currentUser.displayName || '마스터';
+    mailEl.textContent = currentUser.email || '';
+    if (av) {
+      if (currentUser.photoURL) {
+        av.style.backgroundImage = 'url("' + currentUser.photoURL + '")';
+        av.classList.add('has-photo');
+        av.textContent = '';
+      } else {
+        av.style.backgroundImage = '';
+        av.classList.remove('has-photo');
+        av.textContent = accountInitial(currentUser);
+      }
+    }
+  }
+
+  function openOffice() {
+    if (!state) {
+      state = loadState();
+      saveLocal();
+    }
+    var now = new Date();
+    document.getElementById('liveDate').textContent = pad(now.getMonth() + 1) + '.' + pad(now.getDate());
+    var dateInput = document.getElementById('schDate');
+    if (dateInput && !dateInput.value) dateInput.value = addDays(todayISO(), 1);
+    renderAll();
+    if (!bound) { bindEvents(); bound = true; }
+    setGate('ready', '');
+    renderAccount();
+  }
+
+  function startCloud() {
+    if (!window.CLOUD) {
+      setGate('denied', '동기화 모듈을 불러오지 못했어요. 새로고침 해 주세요.');
+      return;
+    }
+    window.CLOUD.init({
+      onAuth: function (user) {
+        currentUser = user || null;
+        if (!user) {
+          state = null;
+          remoteSeen = false;
+          syncState = 'connecting';
+          setGate('locked', '');
+          var dm = document.getElementById('detailModal');
+          var sm = document.getElementById('settingsModal');
+          if (dm) closeModal('detailModal');
+          if (sm) closeModal('settingsModal');
+          return;
+        }
+        openOffice();
+      },
+      onDenied: function (user) {
+        currentUser = null;
+        state = null;
+        var who = (user && user.email) ? user.email + ' 계정은 ' : '';
+        setGate('denied', who + '이 오피스에 접근할 수 없어요. 마스터 계정으로 다시 로그인해 주세요.');
+      },
+      onRemote: function (remote) { onRemote(remote); },
+      onStatus: function (st) { setSyncState(st); },
+      onError: function (err) {
+        var code = (err && err.code) || '';
+        var msg = AUTH_MESSAGES[code];
+        if (msg === undefined) msg = (err && (err.message || err.code)) || '알 수 없는 오류가 났어요.';
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          setGate(document.body.dataset.auth === 'ready' ? 'ready' : 'locked', msg);
+          return;
+        }
+        if (document.body.dataset.auth === 'ready') {
+          setSyncState('off');
+          toast('동기화 오류 · ' + msg);
+        } else {
+          setGate('locked', msg);
+        }
       }
     });
   }
 
-  /* ------------------------------------------------------------------ boot */
+  /* ------------------------------------------------------------- boot */
   function boot() {
-    settings = loadSettings();
-    state = loadState();
-    saveLocal();
+    setGate('loading', '로그인 상태를 확인하는 중…');
 
-    var now = new Date();
-    document.getElementById('liveDate').textContent = pad(now.getMonth() + 1) + '.' + pad(now.getDate());
+    var signInBtn = document.getElementById('googleSignIn');
+    if (signInBtn) {
+      signInBtn.hidden = false;
+      signInBtn.addEventListener('click', function () {
+        if (!window.CLOUD) return;
+        setGate('signing', 'Google 로그인 창을 여는 중…');
+        window.CLOUD.signIn();
+      });
+    }
 
-    var dateInput = document.getElementById('schDate');
-    if (dateInput) dateInput.value = addDays(todayISO(), 1);
-
-    renderAll();
-    bindEvents();
-    connectSync();
+    startCloud();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
